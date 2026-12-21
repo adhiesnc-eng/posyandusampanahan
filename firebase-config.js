@@ -112,6 +112,24 @@ function writeOfflineQueue(queue) {
   localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue));
 }
 
+function normalizeRtValue(rawRt) {
+  const cleaned = String(rawRt ?? '')
+    .trim()
+    .replace(/\s+/g, ' ');
+  if (!cleaned) return '';
+
+  if (/^\d+$/.test(cleaned)) {
+    return `RT ${String(parseInt(cleaned, 10)).padStart(2, '0')}`;
+  }
+
+  const matchRt = cleaned.match(/^rt[\s.\-_:]*(\d+)$/i);
+  if (matchRt) {
+    return `RT ${String(parseInt(matchRt[1], 10)).padStart(2, '0')}`;
+  }
+
+  return cleaned.toUpperCase();
+}
+
 export function enqueueOfflineOperation(operation) {
   const opType = operation?.type === 'delete' ? 'delete' : 'upsert';
   const id = String(operation?.id || '').trim();
@@ -145,6 +163,7 @@ export function normalizeCloudRecord(record) {
     umur: String(record.umur || ''),
     jk: record.jk === 'P' ? 'P' : 'L',
     desa: String(record.desa || ''),
+    rt: normalizeRtValue(record.rt),
     tanggalKegiatan: String(record.tanggalKegiatan || ''),
     bb: record.bb === '' || record.bb === undefined ? '' : Number(record.bb),
     tb: record.tb === '' || record.tb === undefined ? '' : Number(record.tb),
@@ -262,10 +281,6 @@ export async function deleteLansiaFromCloud(id) {
   }
 }
 
-/**
- * Mengirim seluruh operasi di antrean offline DAN record lokal berstatus `pending`
- * (meski belum ada di antrean terpisah) ke Firestore koleksi `posyandu_lansia_2027`.
- */
 export async function flushOfflineQueue(extraPendingRecords = []) {
   const queue = getOfflineQueue();
   const combinedOpsMap = new Map();
@@ -379,6 +394,7 @@ export function subscribeLansiaRealtime(onRemoteSnapshot, onError) {
           remoteItems.push({
             ...data,
             id: String(data.id || docSnap.id),
+            rt: normalizeRtValue(data.rt),
             syncStatus: 'synced'
           });
         });

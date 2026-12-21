@@ -13,15 +13,177 @@ import {
 
 const STORAGE_KEY = 'posyandu_lansia_2027_records';
 const META_KEY = 'posyandu_lansia_2027_meta';
+const PASS_HASH_KEY = 'posyandu_lansia_2027_pass_hash';
+const DEFAULT_PASSCODE = '2027';
+const AUTO_LOCK_MS = 5 * 60 * 1000; // 5 menit tidak aktif
 
 let records = [];
 let desaList = [];
 let unsubscribeRealtime = null;
 let deferredInstallPrompt = null;
 let isFlushing = false;
+let isUnlocked = false;
+let maskNikInView = true;
+let autoLockTimer = null;
 
 const el = (id) => document.getElementById(id);
 
+// =========================================================================
+// KEAMANAN SANDI (SHA-256) & KUNCI OTOMATIS
+// =========================================================================
+async function hashPasscode(pass) {
+  const normalized = String(pass ?? '').trim();
+  const encoder = new TextEncoder();
+  const data = encoder.encode(normalized);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function ensurePasscodeInitialized() {
+  const existingHash = localStorage.getItem(PASS_HASH_KEY);
+  if (!existingHash) {
+    const defaultHash = await hashPasscode(DEFAULT_PASSCODE);
+    localStorage.setItem(PASS_HASH_KEY, defaultHash);
+  }
+}
+
+async function verifyPasscode(inputPass) {
+  await ensurePasscodeInitialized();
+  const storedHash = localStorage.getItem(PASS_HASH_KEY);
+  const inputHash = await hashPasscode(inputPass);
+  return Boolean(storedHash && storedHash === inputHash);
+}
+
+function setLockedState(locked) {
+  isUnlocked = !locked;
+  const lockScreen = el('lockScreen');
+  const appContent = el('appContent');
+  const lockError = el('lockError');
+  const unlockPass = el('unlockPassword');
+
+  if (locked) {
+    if (lockScreen) lockScreen.classList.remove('hidden');
+    if (appContent) {
+      appContent.classList.add('app-locked');
+      appContent.setAttribute('aria-hidden', 'true');
+    }
+    if (lockError) lockError.textContent = '';
+    if (unlockPass) {
+      unlockPass.value = '';
+      unlockPass.type = 'password';
+      setTimeout(() => unlockPass.focus(), 50);
+    }
+    clearTimeout(autoLockTimer);
+  } else {
+    if (lockScreen) lockScreen.classList.add('hidden');
+    if (appContent) {
+      appContent.classList.remove('app-locked');
+      appContent.setAttribute('aria-hidden', 'false');
+    }
+    resetAutoLockTimer();
+  }
+}
+
+function resetAutoLockTimer() {
+  clearTimeout(autoLockTimer);
+  if (!isUnlocked) return;
+  autoLockTimer = setTimeout(() => {
+    setLockedState(true);
+    showToast('Aplikasi dikunci otomatis karena tidak ada aktivitas.');
+  }, AUTO_LOCK_MS);
+}
+
+function bindPasswordEyes() {
+  document.querySelectorAll('.btn-eye').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const targetId = btn.getAttribute('data-target');
+      const input = el(targetId);
+      if (!input) return;
+      const isHidden = input.type === 'password';
+      input.type = isHidden ? 'text' : 'password';
+      btn.textContent = isHidden ? '🙈' : '👁️';
+    });
+  });
+}
+
+function openChangePassModal() {
+  el('changePassForm').reset();
+  el('changePassError').textContent = '';
+  document.querySelectorAll('#changePassForm input[type="text"]').forEach((inp) => {
+    inp.type = 'password';
+  });
+  document.querySelectorAll('#changePassForm .btn-eye').forEach((b) => {
+    b.textContent = '👁️';
+  });
+  el('changePassModal').style.display = 'flex';
+  setTimeout(() => el('oldPassword').focus(), 50);
+}
+
+function closeChangePassModal() {
+  el('changePassModal').style.display = 'none';
+  el('changePassError').textContent = '';
+}
+
+async function handleChangePassSubmit(e) {
+  e.preventDefault();
+  const oldPass = el('oldPassword').value;
+  const newPass = el('newPassword').value.trim();
+  const confirmPass = el('confirmPassword').value.trim();
+  const errEl = el('changePassError');
+
+  const isValidOld = await verifyPasscode(oldPass);
+  if (!isValidOld) {
+    errEl.textContent = 'Sandi lama tidak sesuai.';
+    el('oldPassword').focus();
+    return;
+  }
+
+  if (newPass.length < 4) {
+    errEl.textContent = 'Sandi baru minimal 4 karakter.';
+    el('newPassword').focus();
+    return;
+  }
+
+  if (newPass !== confirmPass) {
+    errEl.textContent = 'Konfirmasi sandi baru tidak cocok.';
+    el('confirmPassword').focus();
+    return;
+  }
+
+  const newHash = await hashPasscode(newPass);
+  localStorage.setItem(PASS_HASH_KEY, newHash);
+  closeChangePassModal();
+  showToast('Sandi akses berhasil diperbarui.');
+}
+
+// =========================================================================
+// SENSOR / MASKING NIK DI LAYAR (TETAP UTUH SAAT CETAK & EXPORT)
+// =========================================================================
+function formatNikForDisplay(nik, forceFull = false) {
+  const clean = String(nik || '').replace(/\D/g, '');
+  if (!clean) return '-';
+  if (forceFull || !maskNikInView) return clean;
+  if (clean.length <= 8) {
+    return `${clean.slice(0, 2)}${'*'.repeat(Math.max(0, clean.length - 2))}`;
+  }
+  const head = clean.slice(0, 6);
+  const tail = clean.slice(-4);
+  const hiddenLen = clean.length - head.length - tail.length;
+  return `${head}${'*'.repeat(Math.max(1, hiddenLen))}${tail}`;
+}
+
+function updateToggleNikButton() {
+  const textEl = el('toggleNikText');
+  if (textEl) {
+    textEl.textContent = maskNikInView ? 'Sensor NIK: Aktif' : 'Sensor NIK: Mati';
+  }
+}
+
+// =========================================================================
+// PENYIMPANAN LOKAL & PENGGABUNGAN DATA REALTIME + ANTREAN OFFLINE
+// =========================================================================
 function loadLocalRecords() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -192,6 +354,9 @@ async function runSyncQueue(showFeedback = false) {
   }
 }
 
+// =========================================================================
+// MUAT DAFTAR DESA DARI desa.json
+// =========================================================================
 function loadMeta() {
   try {
     const raw = localStorage.getItem(META_KEY);
@@ -255,6 +420,9 @@ async function loadDesaJson() {
   }
 }
 
+// =========================================================================
+// UTILITAS TANGGAL, UMUR & PARSING NIK 16 DIGIT
+// =========================================================================
 function calculateAge(dobStr) {
   if (!dobStr) return '';
   const dob = new Date(dobStr);
@@ -313,6 +481,9 @@ function formatHariTanggalIndo(dateStr) {
   });
 }
 
+// =========================================================================
+// EVALUASI INDIKATOR RISIKO KESEHATAN
+// =========================================================================
 function evalTD(tdStr) {
   if (!tdStr || !tdStr.includes('/')) return { status: 'none', label: '' };
   const [sysStr, diaStr] = tdStr.split('/');
@@ -348,6 +519,9 @@ function evalAsamUrat(val, jk) {
   return { status: 'green', label: 'Normal' };
 }
 
+// =========================================================================
+// RENDER TABEL & DASHBOARD RINGKASAN
+// =========================================================================
 function getFilteredRecords() {
   const q = el('searchInput').value.trim().toLowerCase();
   const fDesa = el('filterDesa').value;
@@ -406,7 +580,7 @@ function renderPill(ev) {
   return `<br><span class="pill pill-${ev.status}">${ev.label}</span>`;
 }
 
-function renderTable() {
+function renderTable(forceFullNik = false) {
   const filtered = getFilteredRecords();
   renderDashboard(filtered);
   const tbody = el('tableBody');
@@ -434,6 +608,9 @@ function renderTable() {
           ? `<div class="sync-tag pending">Menunggu Sinyal</div>`
           : `<div class="sync-tag synced">Tersimpan</div>`;
 
+      const nikDisplay = formatNikForDisplay(r.nik, forceFullNik);
+      const nikFull = escapeHtml(r.nik || '-');
+
       return `
         <tr>
           <td>${idx + 1}</td>
@@ -442,7 +619,10 @@ function renderTable() {
             <div class="hint no-print">${escapeHtml(r.desa || '-')}</div>
             ${syncHtml}
           </td>
-          <td>${escapeHtml(r.nik || '-')}</td>
+          <td>
+            <span class="no-print">${escapeHtml(nikDisplay)}</span>
+            <span class="print-only-nik" style="display:none;">${nikFull}</span>
+          </td>
           <td>
             ${formatTanggalIndo(r.tglLahir)}<br>
             <small><strong>${escapeHtml(ageText)}</strong></small>
@@ -467,6 +647,12 @@ function renderTable() {
       `;
     })
     .join('');
+
+  if (forceFullNik) {
+    tbody.querySelectorAll('.print-only-nik').forEach((span) => {
+      span.style.display = 'inline';
+    });
+  }
 }
 
 function escapeHtml(str) {
@@ -477,8 +663,12 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+// =========================================================================
+// CRUD: TAMBAH, EDIT, HAPUS (INSTAN LOKAL + SINKRON FIREBASE)
+// =========================================================================
 async function handleFormSubmit(e) {
   e.preventDefault();
+  resetAutoLockTimer();
 
   const editId = el('editId').value;
   const nikClean = el('inputNik').value.replace(/\D/g, '');
@@ -553,6 +743,7 @@ async function handleFormSubmit(e) {
 }
 
 window.editRecord = function (id) {
+  resetAutoLockTimer();
   const r = records.find((item) => item.id === id);
   if (!r) return;
 
@@ -578,6 +769,7 @@ window.editRecord = function (id) {
 };
 
 window.deleteRecord = async function (id) {
+  resetAutoLockTimer();
   if (!confirm('Hapus data lansia ini?')) return;
 
   records = records.filter((r) => r.id !== id);
@@ -608,7 +800,11 @@ function resetForm() {
   el('btnSubmit').textContent = '💾 Simpan Data Lansia';
 }
 
+// =========================================================================
+// EXPORT EXCEL, BACKUP & RESTORE JSON (NIK TETAP UTUH 16 DIGIT)
+// =========================================================================
 function exportToExcel() {
+  resetAutoLockTimer();
   const filtered = getFilteredRecords();
   if (filtered.length === 0) {
     showToast('Tidak ada data untuk diexport.');
@@ -618,7 +814,7 @@ function exportToExcel() {
   const rows = filtered.map((r, i) => ({
     NO: i + 1,
     Nama: r.nama,
-    'NIK KTP/KK': r.nik || '',
+    'NIK KTP/KK': String(r.nik || ''),
     'Tanggal Lahir': formatTanggalIndo(r.tglLahir),
     Umur: r.umur || calculateAge(r.tglLahir),
     'Jenis Kelamin (L/P)': r.jk,
@@ -642,7 +838,7 @@ function exportToExcel() {
       '_'
     );
     XLSX.writeFile(wb, `Posyandu_Lansia_2027_${desaName}.xlsx`);
-    showToast('File Excel berhasil diunduh.');
+    showToast('File Excel berhasil diunduh (NIK lengkap).');
   } else {
     const headers = Object.keys(rows[0]);
     const csv = [
@@ -652,11 +848,12 @@ function exportToExcel() {
       )
     ].join('\n');
     downloadBlob(csv, 'Posyandu_Lansia_2027.csv', 'text/csv;charset=utf-8;');
-    showToast('Offline: Data diunduh dalam format CSV.');
+    showToast('Offline: Data diunduh dalam format CSV (NIK lengkap).');
   }
 }
 
 function backupJson() {
+  resetAutoLockTimer();
   const payload = {
     app: 'FORMAT POSYANDU LANSIA 2027',
     exportedAt: new Date().toISOString(),
@@ -672,6 +869,7 @@ function backupJson() {
 }
 
 function restoreJson(e) {
+  resetAutoLockTimer();
   const file = e.target.files[0];
   if (!file) return;
   const reader = new FileReader();
@@ -728,9 +926,12 @@ function showToast(msg) {
   t.textContent = msg;
   t.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('show'), 3600);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 3200);
 }
 
+// =========================================================================
+// PWA SERVICE WORKER & INSTALL PROMPT
+// =========================================================================
 function registerServiceWorker() {
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker
@@ -750,7 +951,15 @@ window.addEventListener('beforeinstallprompt', (e) => {
   el('btnInstallPwa').style.display = 'inline-flex';
 });
 
+// =========================================================================
+// BOOTSTRAP APLIKASI
+// =========================================================================
 document.addEventListener('DOMContentLoaded', async () => {
+  await ensurePasscodeInitialized();
+  bindPasswordEyes();
+  setLockedState(true);
+  updateToggleNikButton();
+
   const savedMeta = loadMeta();
   el('metaPuskesmas').value =
     savedMeta.puskesmas || 'UPTD Puskesmas Sampanahan';
@@ -787,6 +996,62 @@ document.addEventListener('DOMContentLoaded', async () => {
     );
   }
 
+  // Event buka kunci & ganti sandi
+  el('unlockForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const passVal = el('unlockPassword').value;
+    const ok = await verifyPasscode(passVal);
+    if (ok) {
+      setLockedState(false);
+      showToast('Akses dibuka. Data siap digunakan.');
+    } else {
+      el('lockError').textContent = 'Sandi salah. Silakan coba lagi (default: 2027).';
+      el('unlockPassword').select();
+    }
+  });
+
+  el('btnLockApp').addEventListener('click', () => {
+    setLockedState(true);
+    showToast('Aplikasi dikunci.');
+  });
+
+  el('btnChangePass').addEventListener('click', () => {
+    resetAutoLockTimer();
+    openChangePassModal();
+  });
+
+  el('btnClosePassModal').addEventListener('click', closeChangePassModal);
+  el('btnCancelPassModal').addEventListener('click', closeChangePassModal);
+  el('changePassForm').addEventListener('submit', handleChangePassSubmit);
+
+  // Aktivitas pengguna untuk kunci otomatis 5 menit
+  ['pointerdown', 'keydown', 'scroll', 'touchstart'].forEach((evName) => {
+    window.addEventListener(evName, resetAutoLockTimer, { passive: true });
+  });
+
+  // Sensor NIK di layar (Cetak & Export tetap penuh)
+  el('btnToggleNik').addEventListener('click', () => {
+    resetAutoLockTimer();
+    maskNikInView = !maskNikInView;
+    updateToggleNikButton();
+    renderTable();
+    showToast(
+      maskNikInView
+        ? 'Sensor NIK di layar diaktifkan.'
+        : 'NIK penuh ditampilkan di layar.'
+    );
+  });
+
+  window.addEventListener('beforeprint', () => {
+    updatePrintHeader();
+    renderTable(true);
+  });
+
+  window.addEventListener('afterprint', () => {
+    renderTable(false);
+  });
+
+  // Event Meta & Form
   el('metaPuskesmas').addEventListener('input', saveMeta);
   el('metaTanggal').addEventListener('change', saveMeta);
   el('metaDesa').addEventListener('change', () => {
@@ -817,12 +1082,18 @@ document.addEventListener('DOMContentLoaded', async () => {
   el('btnReset').addEventListener('click', resetForm);
   el('btnExportExcel').addEventListener('click', exportToExcel);
   el('btnPrint').addEventListener('click', () => {
+    resetAutoLockTimer();
     updatePrintHeader();
+    renderTable(true);
     window.print();
+    setTimeout(() => renderTable(false), 300);
   });
   el('btnBackupJson').addEventListener('click', backupJson);
   el('inputRestoreJson').addEventListener('change', restoreJson);
-  el('btnSyncNow').addEventListener('click', () => runSyncQueue(true));
+  el('btnSyncNow').addEventListener('click', () => {
+    resetAutoLockTimer();
+    runSyncQueue(true);
+  });
 
   el('btnInstallPwa').addEventListener('click', async () => {
     if (!deferredInstallPrompt) return;
@@ -832,6 +1103,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     el('btnInstallPwa').style.display = 'none';
   });
 
+  // Filter Real-Time
   ['searchInput', 'filterDesa', 'filterJk', 'filterBpjs'].forEach((id) => {
     el(id).addEventListener('input', () => {
       updatePrintHeader();
@@ -852,6 +1124,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     renderTable();
   });
 
+  // Status Online / Offline Browser
   window.addEventListener('online', async () => {
     updateConnectionStatus();
     showToast('Koneksi kembali online. Menyinkronkan data...');

@@ -13,9 +13,11 @@ import {
 
 const STORAGE_KEY = 'posyandu_lansia_2027_records';
 const META_KEY = 'posyandu_lansia_2027_meta';
-const PASS_HASH_KEY = 'posyandu_lansia_2027_pass_hash';
+const PASS_STORE_KEY = 'posyandu_lansia_2027_role_pass_hashes';
 const SESSION_KEY = 'posyandu_lansia_2027_session';
-const DEFAULT_PASSCODE = '2027';
+
+const DEFAULT_PKM_PASS = 'pkm2027';
+const DEFAULT_KADER_PASS = 'kader2027';
 
 const SESSION_MAX_AGE_MS = 12 * 60 * 60 * 1000; // Sesi berlaku 12 jam saat reload
 const IDLE_LOCK_MS = 30 * 60 * 1000; // Kunci otomatis bila tidak ada aktivitas 30 menit
@@ -26,6 +28,8 @@ let unsubscribeRealtime = null;
 let deferredInstallPrompt = null;
 let isFlushing = false;
 let isUnlocked = false;
+let currentRole = 'pkm'; // 'pkm' | 'kader'
+let assignedDesa = ''; // Terisi jika peran === 'kader'
 let maskNikInView = true;
 let idleLockTimer = null;
 let pendingDeleteId = null;
@@ -33,7 +37,7 @@ let pendingDeleteId = null;
 const el = (id) => document.getElementById(id);
 
 // =========================================================================
-// KEAMANAN SANDI (SHA-256), SESI ANTI-RELOAD-LOCK & KUNCI OTOMATIS
+// SANDI BERBASIS PERAN (PETUGAS PKM vs KADER PER DESA) + HASH SHA-256
 // =========================================================================
 async function hashPasscode(pass) {
   const normalized = String(pass ?? '').trim();
@@ -45,19 +49,54 @@ async function hashPasscode(pass) {
     .join('');
 }
 
-async function ensurePasscodeInitialized() {
-  const existingHash = localStorage.getItem(PASS_HASH_KEY);
-  if (!existingHash) {
-    const defaultHash = await hashPasscode(DEFAULT_PASSCODE);
-    localStorage.setItem(PASS_HASH_KEY, defaultHash);
+function getPassKeyForTarget(targetKey) {
+  if (targetKey === 'pkm') return 'pkm';
+  return `kader:${String(targetKey || '').trim().toLowerCase()}`;
+}
+
+function readPassStore() {
+  try {
+    const raw = localStorage.getItem(PASS_STORE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
   }
 }
 
-async function verifyPasscode(inputPass) {
-  await ensurePasscodeInitialized();
-  const storedHash = localStorage.getItem(PASS_HASH_KEY);
-  const inputHash = await hashPasscode(inputPass);
-  return Boolean(storedHash && storedHash === inputHash);
+function writePassStore(store) {
+  localStorage.setItem(PASS_STORE_KEY, JSON.stringify(store));
+}
+
+async function ensureRolePasscodesInitialized(villages) {
+  const store = readPassStore();
+  let changed = false;
+
+  if (!store.pkm) {
+    store.pkm = await hashPasscode(DEFAULT_PKM_PASS);
+    changed = true;
+  }
+
+  for (const d of villages) {
+    const key = getPassKeyForTarget(d.nama);
+    if (!store[key]) {
+      store[key] = await hashPasscode(DEFAULT_KADER_PASS);
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    writePassStore(store);
+  }
+}
+
+async function verifyRolePasscode(role, desaName, inputPass) {
+  await ensureRolePasscodesInitialized(desaList);
+  const store = readPassStore();
+  const targetKey = role === 'pkm' ? 'pkm' : getPassKeyForTarget(desaName);
+  const expectedHash = store[targetKey];
+  const actualHash = await hashPasscode(inputPass);
+  return Boolean(expectedHash && expectedHash === actualHash);
 }
 
 function writeSessionState(active) {
@@ -68,6 +107,8 @@ function writeSessionState(active) {
   }
   const now = Date.now();
   const payload = JSON.stringify({
+    role: currentRole,
+    desa: currentRole === 'kader' ? assignedDesa : '',
     unlockedAt: now,
     lastActiveAt: now
   });
@@ -94,6 +135,8 @@ function touchSessionActivity() {
   }
 
   const payload = JSON.stringify({
+    role: currentRole,
+    desa: currentRole === 'kader' ? assignedDesa : '',
     unlockedAt,
     lastActiveAt: now
   });
@@ -101,26 +144,85 @@ function touchSessionActivity() {
   localStorage.setItem(SESSION_KEY, payload);
 }
 
-function hasValidActiveSession() {
+function readValidSession() {
   const now = Date.now();
   try {
     const raw =
       sessionStorage.getItem(SESSION_KEY) || localStorage.getItem(SESSION_KEY);
-    if (!raw) return false;
+    if (!raw) return null;
     const parsed = JSON.parse(raw);
     const unlockedAt = Number(parsed?.unlockedAt || 0);
     const lastActiveAt = Number(parsed?.lastActiveAt || unlockedAt || 0);
+    const role = parsed?.role === 'kader' ? 'kader' : 'pkm';
+    const desa = String(parsed?.desa || '');
 
     if (!unlockedAt || now - unlockedAt > SESSION_MAX_AGE_MS) {
-      return false;
+      return null;
     }
     if (lastActiveAt && now - lastActiveAt > IDLE_LOCK_MS) {
-      return false;
+      return null;
     }
-    return true;
+    if (role === 'kader' && !desa) {
+      return null;
+    }
+    return { role, desa };
   } catch {
-    return false;
+    return null;
   }
+}
+
+function applyRolePermissionsToUI() {
+  const isKader = currentRole === 'kader' && Boolean(assignedDesa);
+  const roleBadge = el('roleBadge');
+  const roleSubtitle = el('roleSubtitle');
+  const btnChangePass = el('btnChangePass');
+  const metaDesa = el('metaDesa');
+  const inputDesa = el('inputDesa');
+  const filterDesa = el('filterDesa');
+  const metaDesaHint = el('metaDesaHint');
+
+  if (roleBadge) {
+    roleBadge.textContent = isKader
+      ? `Peran: Kader Desa ${assignedDesa}`
+      : 'Peran: Petugas PKM (Semua Desa)';
+  }
+
+  if (roleSubtitle) {
+    roleSubtitle.textContent = isKader
+      ? `UPTD Puskesmas Sampanahan • Akses Data Desa ${assignedDesa}`
+      : 'UPTD Puskesmas Sampanahan • Akses Seluruh Desa & Kelola Sandi';
+  }
+
+  // Tombol Kelola Sandi (PKM & Kader) hanya muncul untuk Petugas PKM
+  if (btnChangePass) {
+    btnChangePass.style.display = isKader ? 'none' : 'inline-flex';
+  }
+
+  if (isKader) {
+    metaDesa.value = assignedDesa;
+    metaDesa.disabled = true;
+
+    inputDesa.value = assignedDesa;
+    inputDesa.disabled = true;
+
+    filterDesa.value = assignedDesa;
+    filterDesa.disabled = true;
+
+    if (metaDesaHint) {
+      metaDesaHint.textContent = `Terkunci untuk Kader Desa ${assignedDesa}`;
+    }
+  } else {
+    metaDesa.disabled = false;
+    inputDesa.disabled = false;
+    filterDesa.disabled = false;
+
+    if (metaDesaHint) {
+      metaDesaHint.textContent = 'Otomatis muncul di kop cetak PDF/A4 Landscape';
+    }
+  }
+
+  updatePrintHeader();
+  renderTable();
 }
 
 function setLockedState(locked, options = {}) {
@@ -153,6 +255,7 @@ function setLockedState(locked, options = {}) {
     clearTimeout(idleLockTimer);
   } else {
     writeSessionState(true);
+    applyRolePermissionsToUI();
     if (lockScreen) lockScreen.classList.add('hidden');
     if (appContent) {
       appContent.classList.remove('app-locked');
@@ -173,6 +276,24 @@ function resetIdleLockTimer() {
   }, IDLE_LOCK_MS);
 }
 
+function syncLoginRoleForm() {
+  const roleVal = el('loginRoleSelect').value;
+  const desaGroup = el('loginDesaGroup');
+  const desaSel = el('loginDesaSelect');
+  const hintEl = el('defaultPassHint');
+
+  if (roleVal === 'kader') {
+    desaGroup.style.display = 'flex';
+    desaSel.required = true;
+    const chosenDesa = desaSel.value || 'Desa';
+    hintEl.innerHTML = `Default sandi Kader <strong>${escapeHtml(chosenDesa)}</strong>: <strong>${DEFAULT_KADER_PASS}</strong>`;
+  } else {
+    desaGroup.style.display = 'none';
+    desaSel.required = false;
+    hintEl.innerHTML = `Default sandi Petugas PKM: <strong>${DEFAULT_PKM_PASS}</strong> • Kader Desa: <strong>${DEFAULT_KADER_PASS}</strong>`;
+  }
+}
+
 function bindPasswordEyes() {
   document.querySelectorAll('.btn-eye').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -186,7 +307,21 @@ function bindPasswordEyes() {
   });
 }
 
+function populateManagePassTargets() {
+  const sel = el('managePassTarget');
+  if (!sel) return;
+  sel.innerHTML = `<option value="pkm">Petugas PKM / Admin (Semua Desa)</option>`;
+  desaList.forEach((d) => {
+    sel.appendChild(new Option(`Kader Desa: ${d.nama}`, d.nama));
+  });
+}
+
 function openChangePassModal() {
+  if (currentRole !== 'pkm') {
+    showToast('Hanya Petugas PKM yang dapat mengelola sandi peran.');
+    return;
+  }
+  populateManagePassTargets();
   el('changePassForm').reset();
   el('changePassError').textContent = '';
   document.querySelectorAll('#changePassForm input[type="text"]').forEach((inp) => {
@@ -208,14 +343,26 @@ function closeChangePassModal() {
 
 async function handleChangePassSubmit(e) {
   e.preventDefault();
+  if (currentRole !== 'pkm') {
+    closeChangePassModal();
+    return;
+  }
+
+  const targetVal = el('managePassTarget').value;
   const oldPass = el('oldPassword').value;
   const newPass = el('newPassword').value.trim();
   const confirmPass = el('confirmPassword').value.trim();
   const errEl = el('changePassError');
 
-  const isValidOld = await verifyPasscode(oldPass);
+  const isPkmTarget = targetVal === 'pkm';
+  const isValidOld = await verifyRolePasscode(
+    isPkmTarget ? 'pkm' : 'kader',
+    isPkmTarget ? '' : targetVal,
+    oldPass
+  );
+
   if (!isValidOld) {
-    errEl.textContent = 'Sandi lama tidak sesuai.';
+    errEl.textContent = 'Sandi lama akun target tidak sesuai.';
     el('oldPassword').focus();
     return;
   }
@@ -232,10 +379,16 @@ async function handleChangePassSubmit(e) {
     return;
   }
 
-  const newHash = await hashPasscode(newPass);
-  localStorage.setItem(PASS_HASH_KEY, newHash);
+  const store = readPassStore();
+  const storeKey = getPassKeyForTarget(targetVal);
+  store[storeKey] = await hashPasscode(newPass);
+  writePassStore(store);
+
   closeChangePassModal();
-  showToast('Sandi akses berhasil diperbarui.');
+  const labelTarget = isPkmTarget
+    ? 'Petugas PKM'
+    : `Kader Desa ${targetVal}`;
+  showToast(`Sandi ${labelTarget} berhasil diperbarui.`);
 }
 
 // =========================================================================
@@ -493,9 +646,12 @@ function loadMeta() {
 }
 
 function saveMeta() {
+  const effectiveDesa =
+    currentRole === 'kader' && assignedDesa ? assignedDesa : el('metaDesa').value;
+
   const meta = {
     puskesmas: el('metaPuskesmas').value.trim(),
-    desa: el('metaDesa').value,
+    desa: effectiveDesa,
     tanggal: el('metaTanggal').value
   };
   localStorage.setItem(META_KEY, JSON.stringify(meta));
@@ -503,10 +659,14 @@ function saveMeta() {
 }
 
 function updatePrintHeader() {
+  const effectiveDesa =
+    currentRole === 'kader' && assignedDesa
+      ? assignedDesa
+      : el('metaDesa').value || el('filterDesa').value || 'Semua Desa';
+
   el('printPuskesmas').textContent =
     el('metaPuskesmas').value.trim() || 'UPTD Puskesmas Sampanahan';
-  el('printDesa').textContent =
-    el('metaDesa').value || el('filterDesa').value || 'Semua Desa';
+  el('printDesa').textContent = effectiveDesa;
   el('printTanggal').textContent = formatHariTanggalIndo(el('metaTanggal').value);
   el('printSigDate').textContent = formatTanggalIndo(el('metaTanggal').value);
 }
@@ -528,16 +688,23 @@ async function loadDesaJson() {
   const metaDesa = el('metaDesa');
   const inputDesa = el('inputDesa');
   const filterDesa = el('filterDesa');
+  const loginDesaSelect = el('loginDesaSelect');
 
   metaDesa.innerHTML = `<option value="">-- Semua / Pilih Desa --</option>`;
   inputDesa.innerHTML = `<option value="">-- Pilih Desa --</option>`;
   filterDesa.innerHTML = `<option value="">Semua Desa</option>`;
+  loginDesaSelect.innerHTML = `<option value="">-- Pilih Desa Kader --</option>`;
 
   desaList.forEach((d) => {
     metaDesa.appendChild(new Option(d.nama, d.nama));
     inputDesa.appendChild(new Option(d.nama, d.nama));
     filterDesa.appendChild(new Option(d.nama, d.nama));
+    loginDesaSelect.appendChild(new Option(d.nama, d.nama));
   });
+
+  if (desaList.length > 0 && !loginDesaSelect.value) {
+    loginDesaSelect.value = desaList[0].nama;
+  }
 
   const savedMeta = loadMeta();
   if (savedMeta.desa) {
@@ -646,11 +813,18 @@ function evalAsamUrat(val, jk) {
 }
 
 // =========================================================================
-// RENDER TABEL & DASHBOARD RINGKASAN
+// RENDER TABEL & DASHBOARD RINGKASAN (TERBATAS DESA JIKA KADER)
 // =========================================================================
+function getEffectiveDesaFilter() {
+  if (currentRole === 'kader' && assignedDesa) {
+    return assignedDesa;
+  }
+  return el('filterDesa').value;
+}
+
 function getFilteredRecords() {
   const q = el('searchInput').value.trim().toLowerCase();
-  const fDesa = el('filterDesa').value;
+  const fDesa = getEffectiveDesaFilter();
   const fJk = el('filterJk').value;
   const fBpjs = el('filterBpjs').value;
 
@@ -697,8 +871,14 @@ function renderDashboard(filtered) {
   el('statKolesterol').textContent = kolCount;
   el('statAsamUrat').textContent = auCount;
 
-  const fDesa = el('filterDesa').value;
-  el('dashboardScope').textContent = fDesa ? `Desa: ${fDesa}` : 'Menampilkan semua desa';
+  const fDesa = getEffectiveDesaFilter();
+  if (currentRole === 'kader' && assignedDesa) {
+    el('dashboardScope').textContent = `Khusus Kader Desa: ${assignedDesa}`;
+  } else {
+    el('dashboardScope').textContent = fDesa
+      ? `Desa: ${fDesa}`
+      : 'Menampilkan semua desa';
+  }
 }
 
 function renderPill(ev) {
@@ -804,6 +984,11 @@ async function handleFormSubmit(e) {
     return;
   }
 
+  const targetDesa =
+    currentRole === 'kader' && assignedDesa
+      ? assignedDesa
+      : el('inputDesa').value;
+
   const nowMs = Date.now();
   const existingRecord = editId ? records.find((r) => r.id === editId) : null;
   const id =
@@ -816,7 +1001,7 @@ async function handleFormSubmit(e) {
     tglLahir: el('inputTglLahir').value,
     umur: el('inputUmur').value || calculateAge(el('inputTglLahir').value),
     jk: el('inputJk').value,
-    desa: el('inputDesa').value,
+    desa: targetDesa,
     tanggalKegiatan: el('metaTanggal').value,
     bb: el('inputBb').value,
     tb: el('inputTb').value,
@@ -879,7 +1064,10 @@ window.editRecord = function (id) {
   el('inputTglLahir').value = r.tglLahir || '';
   el('inputUmur').value = r.umur || calculateAge(r.tglLahir);
   el('inputJk').value = r.jk || 'L';
-  el('inputDesa').value = r.desa || el('metaDesa').value || '';
+  el('inputDesa').value =
+    currentRole === 'kader' && assignedDesa
+      ? assignedDesa
+      : r.desa || el('metaDesa').value || '';
   el('inputBb').value = r.bb ?? '';
   el('inputTb').value = r.tb ?? '';
   el('inputLp').value = r.lp ?? '';
@@ -903,7 +1091,10 @@ function resetForm() {
   el('lansiaForm').reset();
   el('editId').value = '';
   el('inputUmur').value = '';
-  el('inputDesa').value = el('metaDesa').value || '';
+  el('inputDesa').value =
+    currentRole === 'kader' && assignedDesa
+      ? assignedDesa
+      : el('metaDesa').value || '';
   el('formHeading').textContent = 'Input Data Pemeriksaan Lansia';
   el('btnSubmit').textContent = '💾 Simpan Data Lansia';
 }
@@ -941,7 +1132,7 @@ function exportToExcel() {
     const ws = XLSX.utils.json_to_sheet(rows);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Posyandu Lansia 2027');
-    const desaName = (el('filterDesa').value || el('metaDesa').value || 'Semua').replace(
+    const desaName = (getEffectiveDesaFilter() || 'Semua').replace(
       /\s+/g,
       '_'
     );
@@ -1063,13 +1254,6 @@ window.addEventListener('beforeinstallprompt', (e) => {
 // BOOTSTRAP APLIKASI
 // =========================================================================
 document.addEventListener('DOMContentLoaded', async () => {
-  await ensurePasscodeInitialized();
-  bindPasswordEyes();
-
-  const shouldStayUnlocked = hasValidActiveSession();
-  setLockedState(!shouldStayUnlocked, { clearSession: !shouldStayUnlocked });
-  updateToggleNikButton();
-
   const savedMeta = loadMeta();
   el('metaPuskesmas').value =
     savedMeta.puskesmas || 'UPTD Puskesmas Sampanahan';
@@ -1078,6 +1262,21 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   loadLocalRecords();
   await loadDesaJson();
+  await ensureRolePasscodesInitialized(desaList);
+
+  bindPasswordEyes();
+  syncLoginRoleForm();
+  updateToggleNikButton();
+
+  const activeSession = readValidSession();
+  if (activeSession) {
+    currentRole = activeSession.role;
+    assignedDesa = activeSession.role === 'kader' ? activeSession.desa : '';
+    setLockedState(false);
+  } else {
+    setLockedState(true, { clearSession: true });
+  }
+
   updatePrintHeader();
   renderTable();
 
@@ -1106,16 +1305,44 @@ document.addEventListener('DOMContentLoaded', async () => {
     );
   }
 
-  // Event buka kunci, kunci manual & ganti sandi
+  // Event pilihan peran & desa pada layar masuk
+  el('loginRoleSelect').addEventListener('change', () => {
+    el('lockError').textContent = '';
+    syncLoginRoleForm();
+  });
+  el('loginDesaSelect').addEventListener('change', () => {
+    el('lockError').textContent = '';
+    syncLoginRoleForm();
+  });
+
+  // Event buka kunci, kunci manual & kelola sandi
   el('unlockForm').addEventListener('submit', async (e) => {
     e.preventDefault();
+    const roleVal = el('loginRoleSelect').value;
+    const desaVal = el('loginDesaSelect').value;
     const passVal = el('unlockPassword').value;
-    const ok = await verifyPasscode(passVal);
+
+    if (roleVal === 'kader' && !desaVal) {
+      el('lockError').textContent = 'Silakan pilih desa kader terlebih dahulu.';
+      el('loginDesaSelect').focus();
+      return;
+    }
+
+    const ok = await verifyRolePasscode(roleVal, desaVal, passVal);
     if (ok) {
+      currentRole = roleVal;
+      assignedDesa = roleVal === 'kader' ? desaVal : '';
       setLockedState(false);
-      showToast('Akses dibuka. Sesi aktif untuk reload.');
+      showToast(
+        roleVal === 'kader'
+          ? `Masuk sebagai Kader Desa ${desaVal}.`
+          : 'Masuk sebagai Petugas PKM (Semua Desa).'
+      );
     } else {
-      el('lockError').textContent = 'Sandi salah. Silakan coba lagi (default: 2027).';
+      el('lockError').textContent =
+        roleVal === 'kader'
+          ? `Sandi Kader Desa ${desaVal} salah (default: ${DEFAULT_KADER_PASS}).`
+          : `Sandi Petugas PKM salah (default: ${DEFAULT_PKM_PASS}).`;
       el('unlockPassword').select();
     }
   });
@@ -1184,6 +1411,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   el('metaPuskesmas').addEventListener('input', saveMeta);
   el('metaTanggal').addEventListener('change', saveMeta);
   el('metaDesa').addEventListener('change', () => {
+    if (currentRole === 'kader' && assignedDesa) {
+      el('metaDesa').value = assignedDesa;
+      return;
+    }
     el('inputDesa').value = el('metaDesa').value;
     saveMeta();
   });
@@ -1239,6 +1470,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       renderTable();
     });
     el(id).addEventListener('change', () => {
+      if (id === 'filterDesa' && currentRole === 'kader' && assignedDesa) {
+        el('filterDesa').value = assignedDesa;
+      }
       updatePrintHeader();
       renderTable();
     });
@@ -1246,7 +1480,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   el('btnClearFilter').addEventListener('click', () => {
     el('searchInput').value = '';
-    el('filterDesa').value = '';
+    if (currentRole === 'kader' && assignedDesa) {
+      el('filterDesa').value = assignedDesa;
+    } else {
+      el('filterDesa').value = '';
+    }
     el('filterJk').value = '';
     el('filterBpjs').value = '';
     updatePrintHeader();

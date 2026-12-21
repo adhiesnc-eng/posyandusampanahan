@@ -138,7 +138,7 @@
           <strong id="deleteTargetNik">-</strong>
         </div>
         <div class="summary-row">
-          <span class="summary-label">Desa</span>
+          <span class="summary-label">Desa / RT</span>
           <strong id="deleteTargetDesa">-</strong>
         </div>
       </div>
@@ -248,7 +248,7 @@
         </div>
       </section>
 
-      <!-- Form Input Data Lansia (13 Kolom Resmi) -->
+      <!-- Form Input Data Lansia (13 Kolom Resmi + RT) -->
       <section class="card card-form">
         <div class="card-title">
           <span id="formHeading">Input Data Pemeriksaan Lansia</span>
@@ -293,6 +293,23 @@
               <select id="inputDesa" required>
                 <option value="">-- Pilih Desa --</option>
               </select>
+            </div>
+
+            <div class="form-group">
+              <label for="inputRt">RT</label>
+              <input
+                type="text"
+                id="inputRt"
+                list="rtSuggestions"
+                placeholder="Contoh: 01 atau RT 01"
+              />
+              <datalist id="rtSuggestions">
+                <option value="RT 01"></option>
+                <option value="RT 02"></option>
+                <option value="RT 03"></option>
+                <option value="RT 04"></option>
+                <option value="RT 05"></option>
+              </datalist>
             </div>
 
             <div class="form-group">
@@ -380,8 +397,8 @@
         <!-- Filter & Pencarian -->
         <div class="toolbar no-print">
           <div class="form-group">
-            <label for="searchInput">Cari Nama / NIK</label>
-            <input type="text" id="searchInput" placeholder="Ketik nama atau NIK..." />
+            <label for="searchInput">Cari Nama / NIK / RT</label>
+            <input type="text" id="searchInput" placeholder="Ketik nama, NIK, atau RT..." />
           </div>
           <div class="form-group">
             <label for="filterBulan">Filter Bulan</label>
@@ -405,6 +422,12 @@
             <label for="filterDesa">Filter Desa</label>
             <select id="filterDesa">
               <option value="">Semua Desa</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="filterRt">Filter RT</label>
+            <select id="filterRt">
+              <option value="">Semua RT</option>
             </select>
           </div>
           <div class="form-group">
@@ -437,7 +460,7 @@
               <td>: <span id="printPuskesmas">UPTD Puskesmas Sampanahan</span></td>
             </tr>
             <tr>
-              <td><strong>Desa</strong></td>
+              <td><strong>Desa / RT</strong></td>
               <td>: <span id="printDesa">-</span></td>
             </tr>
             <tr>

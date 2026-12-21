@@ -52,6 +52,72 @@ let pendingDeleteId = null;
 const el = (id) => document.getElementById(id);
 
 // =========================================================================
+// NORMALISASI & UTILITAS RT
+// =========================================================================
+function normalizeRt(rawRt) {
+  const cleaned = String(rawRt ?? '')
+    .trim()
+    .replace(/\s+/g, ' ');
+  if (!cleaned) return '';
+
+  // Jika hanya angka (misal "1" atau "01" atau "001")
+  if (/^\d+$/.test(cleaned)) {
+    const num = parseInt(cleaned, 10);
+    return `RT ${String(num).padStart(2, '0')}`;
+  }
+
+  // Jika diawali "rt" diikuti angka (misal "rt 1", "RT02", "rt-3")
+  const matchRt = cleaned.match(/^rt[\s.\-_:]*(\d+)$/i);
+  if (matchRt) {
+    const num = parseInt(matchRt[1], 10);
+    return `RT ${String(num).padStart(2, '0')}`;
+  }
+
+  return cleaned.toUpperCase();
+}
+
+function getUniqueRtOptions(sourceRecords = records) {
+  const fDesa = getEffectiveDesaFilter();
+  const pool = fDesa
+    ? sourceRecords.filter((r) => r.desa === fDesa)
+    : sourceRecords;
+
+  const uniqueSet = new Set();
+  pool.forEach((r) => {
+    const norm = normalizeRt(r.rt);
+    if (norm) uniqueSet.add(norm);
+  });
+
+  return Array.from(uniqueSet).sort((a, b) =>
+    a.localeCompare(b, 'id', { numeric: true, sensitivity: 'base' })
+  );
+}
+
+function syncRtFilterOptions() {
+  const filterRt = el('filterRt');
+  if (!filterRt) return;
+
+  const previousVal = normalizeRt(filterRt.value);
+  const options = getUniqueRtOptions(records);
+
+  if (previousVal && !options.includes(previousVal)) {
+    options.push(previousVal);
+    options.sort((a, b) =>
+      a.localeCompare(b, 'id', { numeric: true, sensitivity: 'base' })
+    );
+  }
+
+  filterRt.innerHTML = `<option value="">Semua RT</option>`;
+  options.forEach((rtLabel) => {
+    filterRt.appendChild(new Option(rtLabel, rtLabel));
+  });
+
+  if (previousVal) {
+    filterRt.value = previousVal;
+  }
+}
+
+// =========================================================================
 // SANDI BERBASIS PERAN (PETUGAS PKM vs KADER PER DESA) + HASH SHA-256
 // =========================================================================
 async function hashPasscode(pass) {
@@ -235,6 +301,7 @@ function applyRolePermissionsToUI() {
     }
   }
 
+  syncRtFilterOptions();
   updatePrintHeader();
   renderTable();
 }
@@ -413,9 +480,12 @@ function openDeleteModal(id) {
   if (!target) return;
 
   pendingDeleteId = id;
+  const rtText = normalizeRt(target.rt);
+  const wilayahText = rtText ? `${target.desa || '-'} • ${rtText}` : (target.desa || '-');
+
   el('deleteTargetNama').textContent = target.nama || '-';
   el('deleteTargetNik').textContent = target.nik || '-';
-  el('deleteTargetDesa').textContent = target.desa || '-';
+  el('deleteTargetDesa').textContent = wilayahText;
   el('deleteModal').style.display = 'flex';
   setTimeout(() => el('btnCancelDelete').focus(), 50);
 }
@@ -434,6 +504,7 @@ async function confirmDeleteAction() {
   resetIdleLockTimer();
   records = records.filter((r) => r.id !== id);
   saveLocalRecords();
+  syncRtFilterOptions();
   renderTable();
   updateConnectionStatus();
 
@@ -620,6 +691,7 @@ async function runSyncQueue(showFeedback = false) {
     }
 
     saveLocalRecords();
+    syncRtFilterOptions();
     renderTable();
     updateConnectionStatus();
 
@@ -678,12 +750,17 @@ function updatePrintHeader() {
       ? assignedDesa
       : el('metaDesa').value || el('filterDesa').value || 'Semua Desa';
 
+  const rtFilterVal = normalizeRt(el('filterRt')?.value || '');
+  const wilayahCetak = rtFilterVal
+    ? `${effectiveDesa} (${rtFilterVal})`
+    : effectiveDesa;
+
   const bulanVal = el('filterBulan')?.value || '';
   const bulanLabel = bulanVal ? MONTH_LABELS[bulanVal] || bulanVal : 'Semua Bulan';
 
   el('printPuskesmas').textContent =
     el('metaPuskesmas').value.trim() || 'UPTD Puskesmas Sampanahan';
-  el('printDesa').textContent = effectiveDesa;
+  el('printDesa').textContent = wilayahCetak;
   if (el('printBulan')) {
     el('printBulan').textContent = bulanLabel;
   }
@@ -851,7 +928,7 @@ function evalAsamUrat(val, jk) {
 }
 
 // =========================================================================
-// RENDER TABEL & DASHBOARD RINGKASAN (TERBATAS DESA JIKA KADER + BULAN)
+// RENDER TABEL & DASHBOARD RINGKASAN (TERBATAS DESA JIKA KADER + BULAN + RT)
 // =========================================================================
 function getEffectiveDesaFilter() {
   if (currentRole === 'kader' && assignedDesa) {
@@ -864,19 +941,24 @@ function getFilteredRecords() {
   const q = el('searchInput').value.trim().toLowerCase();
   const fBulan = el('filterBulan')?.value || '';
   const fDesa = getEffectiveDesaFilter();
+  const fRt = normalizeRt(el('filterRt')?.value || '');
   const fJk = el('filterJk').value;
   const fBpjs = el('filterBpjs').value;
 
   return records.filter((r) => {
+    const rtNorm = normalizeRt(r.rt);
     const matchQ =
       !q ||
       (r.nama || '').toLowerCase().includes(q) ||
-      (r.nik || '').toLowerCase().includes(q);
+      (r.nik || '').toLowerCase().includes(q) ||
+      rtNorm.toLowerCase().includes(q) ||
+      String(r.rt || '').toLowerCase().includes(q);
     const matchBulan = !fBulan || getRecordMonthKey(r) === fBulan;
     const matchDesa = !fDesa || r.desa === fDesa;
+    const matchRt = !fRt || rtNorm === fRt;
     const matchJk = !fJk || r.jk === fJk;
     const matchBpjs = !fBpjs || r.bpjs === fBpjs;
-    return matchQ && matchBulan && matchDesa && matchJk && matchBpjs;
+    return matchQ && matchBulan && matchDesa && matchRt && matchJk && matchBpjs;
   });
 }
 
@@ -912,6 +994,7 @@ function renderDashboard(filtered) {
   el('statAsamUrat').textContent = auCount;
 
   const fDesa = getEffectiveDesaFilter();
+  const fRt = normalizeRt(el('filterRt')?.value || '');
   const fBulan = el('filterBulan')?.value || '';
   const bulanLabel = fBulan ? MONTH_LABELS[fBulan] || fBulan : '';
 
@@ -922,6 +1005,9 @@ function renderDashboard(filtered) {
     scopeParts.push(`Desa: ${fDesa}`);
   } else {
     scopeParts.push('Semua desa');
+  }
+  if (fRt) {
+    scopeParts.push(fRt);
   }
   if (bulanLabel) {
     scopeParts.push(`Bulan ${bulanLabel}`);
@@ -965,16 +1051,18 @@ function renderTable(forceFullNik = false) {
 
       const nikDisplay = formatNikForDisplay(r.nik, forceFullNik);
       const nikFull = escapeHtml(r.nik || '-');
-      const tglKunjunganLabel = r.tanggalKegiatan
-        ? ` • ${formatTanggalIndo(r.tanggalKegiatan)}`
-        : '';
+      const rtNorm = normalizeRt(r.rt);
+      const metaParts = [r.desa || '-', rtNorm].filter(Boolean);
+      if (r.tanggalKegiatan) {
+        metaParts.push(formatTanggalIndo(r.tanggalKegiatan));
+      }
 
       return `
         <tr>
           <td>${idx + 1}</td>
           <td class="text-left">
             <strong>${escapeHtml(r.nama)}</strong>
-            <div class="hint no-print">${escapeHtml(r.desa || '-')}${escapeHtml(tglKunjunganLabel)}</div>
+            <div class="hint no-print">${escapeHtml(metaParts.join(' • '))}</div>
             ${syncHtml}
           </td>
           <td>
@@ -1041,6 +1129,7 @@ async function handleFormSubmit(e) {
     currentRole === 'kader' && assignedDesa
       ? assignedDesa
       : el('inputDesa').value;
+  const rtNormalized = normalizeRt(el('inputRt')?.value || '');
 
   const nowMs = Date.now();
   const existingRecord = isEdit
@@ -1057,6 +1146,7 @@ async function handleFormSubmit(e) {
     umur: el('inputUmur').value || calculateAge(el('inputTglLahir').value),
     jk: el('inputJk').value,
     desa: targetDesa,
+    rt: rtNormalized,
     tanggalKegiatan: el('metaTanggal').value,
     bb: el('inputBb').value,
     tb: el('inputTb').value,
@@ -1078,6 +1168,7 @@ async function handleFormSubmit(e) {
   }
 
   saveLocalRecords();
+  syncRtFilterOptions();
   renderTable();
   updateConnectionStatus();
   resetForm();
@@ -1091,6 +1182,7 @@ async function handleFormSubmit(e) {
       item.id === id ? { ...item, syncStatus: 'synced' } : item
     );
     saveLocalRecords();
+    syncRtFilterOptions();
     renderTable();
     updateConnectionStatus();
     showToast(
@@ -1123,6 +1215,9 @@ window.editRecord = function (id) {
     currentRole === 'kader' && assignedDesa
       ? assignedDesa
       : r.desa || el('metaDesa').value || '';
+  if (el('inputRt')) {
+    el('inputRt').value = normalizeRt(r.rt) || '';
+  }
   el('inputBb').value = r.bb ?? '';
   el('inputTb').value = r.tb ?? '';
   el('inputLp').value = r.lp ?? '';
@@ -1146,6 +1241,9 @@ function resetForm() {
   el('lansiaForm').reset();
   el('editId').value = '';
   el('inputUmur').value = '';
+  if (el('inputRt')) {
+    el('inputRt').value = '';
+  }
   el('inputDesa').value =
     currentRole === 'kader' && assignedDesa
       ? assignedDesa
@@ -1174,6 +1272,7 @@ function exportToExcel() {
     Umur: r.umur || calculateAge(r.tglLahir),
     'Jenis Kelamin (L/P)': r.jk,
     Desa: r.desa || '',
+    RT: normalizeRt(r.rt),
     'BB (kg)': r.bb || '',
     'TB (cm)': r.tb || '',
     'LP (cm)': r.lp || '',
@@ -1192,8 +1291,15 @@ function exportToExcel() {
       /\s+/g,
       '_'
     );
+    const rtKey = (normalizeRt(el('filterRt')?.value || '') || 'Semua_RT').replace(
+      /\s+/g,
+      '_'
+    );
     const bulanKey = el('filterBulan')?.value || 'Semua_Bulan';
-    XLSX.writeFile(wb, `Posyandu_Lansia_2027_${desaName}_${bulanKey}.xlsx`);
+    XLSX.writeFile(
+      wb,
+      `Posyandu_Lansia_2027_${desaName}_${rtKey}_${bulanKey}.xlsx`
+    );
     showToast('File Excel berhasil diunduh (NIK lengkap).');
   } else {
     const headers = Object.keys(rows[0]);
@@ -1242,6 +1348,7 @@ function restoreJson(e) {
         if (r && r.id && r.nama) {
           const item = {
             ...r,
+            rt: normalizeRt(r.rt),
             updatedAt: Number(r.updatedAt || Date.now()),
             syncStatus: 'pending'
           };
@@ -1254,6 +1361,7 @@ function restoreJson(e) {
         (a, b) => Number(a.createdAt || 0) - Number(b.createdAt || 0)
       );
       saveLocalRecords();
+      syncRtFilterOptions();
       renderTable();
       updateConnectionStatus();
       showToast(`${imported.length} data berhasil di-restore.`);
@@ -1324,6 +1432,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   bindPasswordEyes();
   syncLoginRoleForm();
   updateToggleNikButton();
+  syncRtFilterOptions();
 
   const activeSession = readValidSession();
   if (activeSession) {
@@ -1352,6 +1461,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       (remoteItems) => {
         records = mergeRemoteWithOfflineQueue(remoteItems);
         saveLocalRecords();
+        syncRtFilterOptions();
         renderTable();
         updateConnectionStatus();
       },
@@ -1520,24 +1630,35 @@ document.addEventListener('DOMContentLoaded', async () => {
     el('btnInstallPwa').style.display = 'none';
   });
 
-  // Filter Real-Time (Termasuk Filter Bulan)
-  ['searchInput', 'filterBulan', 'filterDesa', 'filterJk', 'filterBpjs'].forEach(
-    (id) => {
-      const node = el(id);
-      if (!node) return;
-      node.addEventListener('input', () => {
-        updatePrintHeader();
-        renderTable();
-      });
-      node.addEventListener('change', () => {
-        if (id === 'filterDesa' && currentRole === 'kader' && assignedDesa) {
-          el('filterDesa').value = assignedDesa;
-        }
-        updatePrintHeader();
-        renderTable();
-      });
-    }
-  );
+  // Filter Real-Time (Termasuk Filter Bulan & Filter RT)
+  [
+    'searchInput',
+    'filterBulan',
+    'filterDesa',
+    'filterRt',
+    'filterJk',
+    'filterBpjs'
+  ].forEach((id) => {
+    const node = el(id);
+    if (!node) return;
+    node.addEventListener('input', () => {
+      if (id === 'filterDesa') {
+        syncRtFilterOptions();
+      }
+      updatePrintHeader();
+      renderTable();
+    });
+    node.addEventListener('change', () => {
+      if (id === 'filterDesa' && currentRole === 'kader' && assignedDesa) {
+        el('filterDesa').value = assignedDesa;
+      }
+      if (id === 'filterDesa') {
+        syncRtFilterOptions();
+      }
+      updatePrintHeader();
+      renderTable();
+    });
+  });
 
   el('btnClearFilter').addEventListener('click', () => {
     el('searchInput').value = '';
@@ -1547,6 +1668,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     } else {
       el('filterDesa').value = '';
     }
+    syncRtFilterOptions();
+    if (el('filterRt')) el('filterRt').value = '';
     el('filterJk').value = '';
     el('filterBpjs').value = '';
     updatePrintHeader();

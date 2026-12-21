@@ -549,13 +549,19 @@ select:disabled {
 /* Filter Toolbar */
 .toolbar {
   display: grid;
-  grid-template-columns: 2fr repeat(4, 1fr) auto;
+  grid-template-columns: 1.8fr repeat(5, 1fr) auto;
   gap: 10px;
   margin-bottom: 14px;
   align-items: end;
 }
 
-@media (max-width: 1080px) {
+@media (max-width: 1180px) {
+  .toolbar {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+@media (max-width: 720px) {
   .toolbar {
     grid-template-columns: repeat(2, 1fr);
   }

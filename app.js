@@ -14,8 +14,11 @@ import {
 const STORAGE_KEY = 'posyandu_lansia_2027_records';
 const META_KEY = 'posyandu_lansia_2027_meta';
 const PASS_HASH_KEY = 'posyandu_lansia_2027_pass_hash';
+const SESSION_KEY = 'posyandu_lansia_2027_session';
 const DEFAULT_PASSCODE = '2027';
-const AUTO_LOCK_MS = 5 * 60 * 1000; // 5 menit tidak aktif
+
+const SESSION_MAX_AGE_MS = 12 * 60 * 60 * 1000; // Sesi berlaku 12 jam saat reload
+const IDLE_LOCK_MS = 30 * 60 * 1000; // Kunci otomatis bila tidak ada aktivitas 30 menit
 
 let records = [];
 let desaList = [];
@@ -24,12 +27,13 @@ let deferredInstallPrompt = null;
 let isFlushing = false;
 let isUnlocked = false;
 let maskNikInView = true;
-let autoLockTimer = null;
+let idleLockTimer = null;
+let pendingDeleteId = null;
 
 const el = (id) => document.getElementById(id);
 
 // =========================================================================
-// KEAMANAN SANDI (SHA-256) & KUNCI OTOMATIS
+// KEAMANAN SANDI (SHA-256), SESI ANTI-RELOAD-LOCK & KUNCI OTOMATIS
 // =========================================================================
 async function hashPasscode(pass) {
   const normalized = String(pass ?? '').trim();
@@ -56,14 +60,85 @@ async function verifyPasscode(inputPass) {
   return Boolean(storedHash && storedHash === inputHash);
 }
 
-function setLockedState(locked) {
+function writeSessionState(active) {
+  if (!active) {
+    sessionStorage.removeItem(SESSION_KEY);
+    localStorage.removeItem(SESSION_KEY);
+    return;
+  }
+  const now = Date.now();
+  const payload = JSON.stringify({
+    unlockedAt: now,
+    lastActiveAt: now
+  });
+  sessionStorage.setItem(SESSION_KEY, payload);
+  localStorage.setItem(SESSION_KEY, payload);
+}
+
+function touchSessionActivity() {
+  if (!isUnlocked) return;
+  const now = Date.now();
+  let unlockedAt = now;
+
+  try {
+    const raw =
+      sessionStorage.getItem(SESSION_KEY) || localStorage.getItem(SESSION_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && Number(parsed.unlockedAt)) {
+        unlockedAt = Number(parsed.unlockedAt);
+      }
+    }
+  } catch {
+    unlockedAt = now;
+  }
+
+  const payload = JSON.stringify({
+    unlockedAt,
+    lastActiveAt: now
+  });
+  sessionStorage.setItem(SESSION_KEY, payload);
+  localStorage.setItem(SESSION_KEY, payload);
+}
+
+function hasValidActiveSession() {
+  const now = Date.now();
+  try {
+    const raw =
+      sessionStorage.getItem(SESSION_KEY) || localStorage.getItem(SESSION_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    const unlockedAt = Number(parsed?.unlockedAt || 0);
+    const lastActiveAt = Number(parsed?.lastActiveAt || unlockedAt || 0);
+
+    if (!unlockedAt || now - unlockedAt > SESSION_MAX_AGE_MS) {
+      return false;
+    }
+    if (lastActiveAt && now - lastActiveAt > IDLE_LOCK_MS) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function setLockedState(locked, options = {}) {
+  const { clearSession = locked } = options;
   isUnlocked = !locked;
+
   const lockScreen = el('lockScreen');
   const appContent = el('appContent');
   const lockError = el('lockError');
   const unlockPass = el('unlockPassword');
 
   if (locked) {
+    if (clearSession) {
+      writeSessionState(false);
+    }
+    closeChangePassModal();
+    closeDeleteModal();
+
     if (lockScreen) lockScreen.classList.remove('hidden');
     if (appContent) {
       appContent.classList.add('app-locked');
@@ -75,24 +150,27 @@ function setLockedState(locked) {
       unlockPass.type = 'password';
       setTimeout(() => unlockPass.focus(), 50);
     }
-    clearTimeout(autoLockTimer);
+    clearTimeout(idleLockTimer);
   } else {
+    writeSessionState(true);
     if (lockScreen) lockScreen.classList.add('hidden');
     if (appContent) {
       appContent.classList.remove('app-locked');
       appContent.setAttribute('aria-hidden', 'false');
     }
-    resetAutoLockTimer();
+    resetIdleLockTimer();
   }
 }
 
-function resetAutoLockTimer() {
-  clearTimeout(autoLockTimer);
+function resetIdleLockTimer() {
+  clearTimeout(idleLockTimer);
   if (!isUnlocked) return;
-  autoLockTimer = setTimeout(() => {
-    setLockedState(true);
-    showToast('Aplikasi dikunci otomatis karena tidak ada aktivitas.');
-  }, AUTO_LOCK_MS);
+  touchSessionActivity();
+
+  idleLockTimer = setTimeout(() => {
+    setLockedState(true, { clearSession: true });
+    showToast('Sesi berakhir karena tidak ada aktivitas selama 30 menit.');
+  }, IDLE_LOCK_MS);
 }
 
 function bindPasswordEyes() {
@@ -122,8 +200,10 @@ function openChangePassModal() {
 }
 
 function closeChangePassModal() {
-  el('changePassModal').style.display = 'none';
-  el('changePassError').textContent = '';
+  const modal = el('changePassModal');
+  if (modal) modal.style.display = 'none';
+  const errEl = el('changePassError');
+  if (errEl) errEl.textContent = '';
 }
 
 async function handleChangePassSubmit(e) {
@@ -156,6 +236,52 @@ async function handleChangePassSubmit(e) {
   localStorage.setItem(PASS_HASH_KEY, newHash);
   closeChangePassModal();
   showToast('Sandi akses berhasil diperbarui.');
+}
+
+// =========================================================================
+// POPUP / MODAL KONFIRMASI HAPUS MODERN
+// =========================================================================
+function openDeleteModal(id) {
+  const target = records.find((item) => item.id === id);
+  if (!target) return;
+
+  pendingDeleteId = id;
+  el('deleteTargetNama').textContent = target.nama || '-';
+  el('deleteTargetNik').textContent = target.nik || '-';
+  el('deleteTargetDesa').textContent = target.desa || '-';
+  el('deleteModal').style.display = 'flex';
+  setTimeout(() => el('btnCancelDelete').focus(), 50);
+}
+
+function closeDeleteModal() {
+  pendingDeleteId = null;
+  const modal = el('deleteModal');
+  if (modal) modal.style.display = 'none';
+}
+
+async function confirmDeleteAction() {
+  const id = pendingDeleteId;
+  closeDeleteModal();
+  if (!id) return;
+
+  resetIdleLockTimer();
+  records = records.filter((r) => r.id !== id);
+  saveLocalRecords();
+  renderTable();
+  updateConnectionStatus();
+
+  const delResult = await deleteLansiaFromCloud(id);
+  updateConnectionStatus();
+
+  if (delResult.ok && !delResult.queued) {
+    showToast('Data warga berhasil dihapus dari lokal dan cloud.');
+  } else {
+    showToast(
+      navigator.onLine
+        ? `${delResult.message} (Masuk antrean hapus lokal)`
+        : 'Offline: Penghapusan masuk antrean (Menunggu Sinyal).'
+    );
+  }
 }
 
 // =========================================================================
@@ -668,7 +794,7 @@ function escapeHtml(str) {
 // =========================================================================
 async function handleFormSubmit(e) {
   e.preventDefault();
-  resetAutoLockTimer();
+  resetIdleLockTimer();
 
   const editId = el('editId').value;
   const nikClean = el('inputNik').value.replace(/\D/g, '');
@@ -743,7 +869,7 @@ async function handleFormSubmit(e) {
 }
 
 window.editRecord = function (id) {
-  resetAutoLockTimer();
+  resetIdleLockTimer();
   const r = records.find((item) => item.id === id);
   if (!r) return;
 
@@ -768,27 +894,9 @@ window.editRecord = function (id) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 };
 
-window.deleteRecord = async function (id) {
-  resetAutoLockTimer();
-  if (!confirm('Hapus data lansia ini?')) return;
-
-  records = records.filter((r) => r.id !== id);
-  saveLocalRecords();
-  renderTable();
-  updateConnectionStatus();
-
-  const delResult = await deleteLansiaFromCloud(id);
-  updateConnectionStatus();
-
-  if (delResult.ok && !delResult.queued) {
-    showToast('Data dihapus dari lokal dan Firebase.');
-  } else {
-    showToast(
-      navigator.onLine
-        ? `${delResult.message} (Masuk antrean hapus lokal)`
-        : 'Offline: Penghapusan masuk antrean (Menunggu Sinyal).'
-    );
-  }
+window.deleteRecord = function (id) {
+  resetIdleLockTimer();
+  openDeleteModal(id);
 };
 
 function resetForm() {
@@ -804,7 +912,7 @@ function resetForm() {
 // EXPORT EXCEL, BACKUP & RESTORE JSON (NIK TETAP UTUH 16 DIGIT)
 // =========================================================================
 function exportToExcel() {
-  resetAutoLockTimer();
+  resetIdleLockTimer();
   const filtered = getFilteredRecords();
   if (filtered.length === 0) {
     showToast('Tidak ada data untuk diexport.');
@@ -853,7 +961,7 @@ function exportToExcel() {
 }
 
 function backupJson() {
-  resetAutoLockTimer();
+  resetIdleLockTimer();
   const payload = {
     app: 'FORMAT POSYANDU LANSIA 2027',
     exportedAt: new Date().toISOString(),
@@ -869,7 +977,7 @@ function backupJson() {
 }
 
 function restoreJson(e) {
-  resetAutoLockTimer();
+  resetIdleLockTimer();
   const file = e.target.files[0];
   if (!file) return;
   const reader = new FileReader();
@@ -957,7 +1065,9 @@ window.addEventListener('beforeinstallprompt', (e) => {
 document.addEventListener('DOMContentLoaded', async () => {
   await ensurePasscodeInitialized();
   bindPasswordEyes();
-  setLockedState(true);
+
+  const shouldStayUnlocked = hasValidActiveSession();
+  setLockedState(!shouldStayUnlocked, { clearSession: !shouldStayUnlocked });
   updateToggleNikButton();
 
   const savedMeta = loadMeta();
@@ -996,14 +1106,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     );
   }
 
-  // Event buka kunci & ganti sandi
+  // Event buka kunci, kunci manual & ganti sandi
   el('unlockForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const passVal = el('unlockPassword').value;
     const ok = await verifyPasscode(passVal);
     if (ok) {
       setLockedState(false);
-      showToast('Akses dibuka. Data siap digunakan.');
+      showToast('Akses dibuka. Sesi aktif untuk reload.');
     } else {
       el('lockError').textContent = 'Sandi salah. Silakan coba lagi (default: 2027).';
       el('unlockPassword').select();
@@ -1011,27 +1121,46 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   el('btnLockApp').addEventListener('click', () => {
-    setLockedState(true);
+    setLockedState(true, { clearSession: true });
     showToast('Aplikasi dikunci.');
   });
 
   el('btnChangePass').addEventListener('click', () => {
-    resetAutoLockTimer();
+    resetIdleLockTimer();
     openChangePassModal();
   });
 
   el('btnClosePassModal').addEventListener('click', closeChangePassModal);
   el('btnCancelPassModal').addEventListener('click', closeChangePassModal);
+  el('changePassModal').addEventListener('click', (e) => {
+    if (e.target === el('changePassModal')) closeChangePassModal();
+  });
   el('changePassForm').addEventListener('submit', handleChangePassSubmit);
 
-  // Aktivitas pengguna untuk kunci otomatis 5 menit
+  // Event popup konfirmasi hapus modern
+  el('btnCancelDelete').addEventListener('click', closeDeleteModal);
+  el('btnCloseDeleteModal').addEventListener('click', closeDeleteModal);
+  el('deleteModal').addEventListener('click', (e) => {
+    if (e.target === el('deleteModal')) closeDeleteModal();
+  });
+  el('btnConfirmDelete').addEventListener('click', confirmDeleteAction);
+
+  // Tombol Esc untuk menutup modal yang terbuka
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      closeDeleteModal();
+      closeChangePassModal();
+    }
+  });
+
+  // Aktivitas pengguna untuk memperpanjang sesi & timer idle
   ['pointerdown', 'keydown', 'scroll', 'touchstart'].forEach((evName) => {
-    window.addEventListener(evName, resetAutoLockTimer, { passive: true });
+    window.addEventListener(evName, resetIdleLockTimer, { passive: true });
   });
 
   // Sensor NIK di layar (Cetak & Export tetap penuh)
   el('btnToggleNik').addEventListener('click', () => {
-    resetAutoLockTimer();
+    resetIdleLockTimer();
     maskNikInView = !maskNikInView;
     updateToggleNikButton();
     renderTable();
@@ -1082,7 +1211,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   el('btnReset').addEventListener('click', resetForm);
   el('btnExportExcel').addEventListener('click', exportToExcel);
   el('btnPrint').addEventListener('click', () => {
-    resetAutoLockTimer();
+    resetIdleLockTimer();
     updatePrintHeader();
     renderTable(true);
     window.print();
@@ -1091,7 +1220,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   el('btnBackupJson').addEventListener('click', backupJson);
   el('inputRestoreJson').addEventListener('change', restoreJson);
   el('btnSyncNow').addEventListener('click', () => {
-    resetAutoLockTimer();
+    resetIdleLockTimer();
     runSyncQueue(true);
   });
 

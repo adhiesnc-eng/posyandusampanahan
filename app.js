@@ -1,0 +1,836 @@
+import {
+  initFirebaseClient,
+  isCloudReady,
+  saveLansiaToCloud,
+  updateLansiaInCloud,
+  deleteLansiaFromCloud,
+  subscribeLansiaRealtime,
+  flushOfflineQueue,
+  getOfflineQueue,
+  enqueueOfflineOperation,
+  formatFirebaseError
+} from './firebase-config.js';
+
+const STORAGE_KEY = 'posyandu_lansia_2027_records';
+const META_KEY = 'posyandu_lansia_2027_meta';
+
+let records = [];
+let desaList = [];
+let unsubscribeRealtime = null;
+let deferredInstallPrompt = null;
+let isFlushing = false;
+
+const el = (id) => document.getElementById(id);
+
+function loadLocalRecords() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    records = Array.isArray(parsed) ? parsed : [];
+  } catch {
+    records = [];
+  }
+}
+
+function saveLocalRecords() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
+}
+
+function mergeRemoteWithOfflineQueue(remoteItems) {
+  const queue = getOfflineQueue();
+  const pendingUpserts = new Map();
+  const pendingDeletes = new Set();
+
+  for (const op of queue) {
+    if (op.type === 'delete') {
+      pendingDeletes.add(op.id);
+      pendingUpserts.delete(op.id);
+    } else if (op.type === 'upsert' && op.data) {
+      pendingDeletes.delete(op.id);
+      pendingUpserts.set(op.id, {
+        ...op.data,
+        syncStatus: 'pending'
+      });
+    }
+  }
+
+  const mergedMap = new Map();
+
+  for (const remote of remoteItems) {
+    if (!pendingDeletes.has(remote.id)) {
+      const localExisting = records.find((r) => r.id === remote.id);
+      const localUpdatedAt = Number(localExisting?.updatedAt || 0);
+      const remoteUpdatedAt = Number(remote.updatedAt || 0);
+
+      if (localExisting?.syncStatus === 'pending' && localUpdatedAt >= remoteUpdatedAt) {
+        mergedMap.set(remote.id, { ...localExisting, syncStatus: 'pending' });
+      } else {
+        mergedMap.set(remote.id, { ...remote, syncStatus: 'synced' });
+      }
+    }
+  }
+
+  for (const [id, pendingData] of pendingUpserts.entries()) {
+    mergedMap.set(id, {
+      ...pendingData,
+      syncStatus: 'pending'
+    });
+  }
+
+  return Array.from(mergedMap.values()).sort(
+    (a, b) => Number(a.createdAt || 0) - Number(b.createdAt || 0)
+  );
+}
+
+function getPendingTotalCount() {
+  const queueIds = new Set(getOfflineQueue().map((item) => item.id));
+  records.forEach((r) => {
+    if (r.syncStatus === 'pending') queueIds.add(r.id);
+  });
+  return queueIds.size;
+}
+
+function updatePendingBadge() {
+  const count = getPendingTotalCount();
+  const badge = el('pendingCount');
+  if (badge) badge.textContent = String(count);
+}
+
+function updateConnectionStatus() {
+  const badge = el('connectionStatus');
+  const text = el('connectionText');
+  const online = navigator.onLine;
+  const cloudActive = isCloudReady();
+
+  if (badge) {
+    badge.className = `status-badge ${online ? 'online' : 'offline'}`;
+  }
+  if (text) {
+    if (online && cloudActive) {
+      text.textContent = 'Online (Tersinkronisasi)';
+    } else if (online && !cloudActive) {
+      text.textContent = 'Online (Mode Lokal)';
+    } else {
+      text.textContent = 'Offline (Tersimpan Lokal)';
+    }
+  }
+  updatePendingBadge();
+}
+
+async function runSyncQueue(showFeedback = false) {
+  if (isFlushing) return;
+  if (!navigator.onLine) {
+    if (showFeedback) {
+      showToast('HP masih offline. Data aman tersimpan lokal.');
+    }
+    return;
+  }
+  if (!isCloudReady()) {
+    if (showFeedback) {
+      showToast('Isi firebaseConfig di firebase-config.js untuk sinkronisasi cloud.');
+    }
+    return;
+  }
+
+  isFlushing = true;
+  try {
+    const result = await flushOfflineQueue();
+
+    if (result.syncedIds.length > 0) {
+      records = records.map((r) =>
+        result.syncedIds.includes(r.id) ? { ...r, syncStatus: 'synced' } : r
+      );
+    }
+    if (result.deletedIds.length > 0) {
+      records = records.filter((r) => !result.deletedIds.includes(r.id));
+    }
+
+    saveLocalRecords();
+    renderTable();
+    updateConnectionStatus();
+
+    if (result.syncedCount > 0) {
+      showToast(`${result.syncedCount} data berhasil disinkronkan ke Firebase.`);
+    } else if (showFeedback && result.remainingCount === 0) {
+      showToast('Semua data sudah tersinkronisasi dengan Firebase.');
+    }
+  } catch (err) {
+    if (showFeedback) {
+      showToast(formatFirebaseError(err));
+    }
+  } finally {
+    isFlushing = false;
+  }
+}
+
+function loadMeta() {
+  try {
+    const raw = localStorage.getItem(META_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveMeta() {
+  const meta = {
+    puskesmas: el('metaPuskesmas').value.trim(),
+    desa: el('metaDesa').value,
+    tanggal: el('metaTanggal').value
+  };
+  localStorage.setItem(META_KEY, JSON.stringify(meta));
+  updatePrintHeader();
+}
+
+function updatePrintHeader() {
+  el('printPuskesmas').textContent =
+    el('metaPuskesmas').value.trim() || 'UPTD Puskesmas Sampanahan';
+  el('printDesa').textContent =
+    el('metaDesa').value || el('filterDesa').value || 'Semua Desa';
+  el('printTanggal').textContent = formatHariTanggalIndo(el('metaTanggal').value);
+  el('printSigDate').textContent = formatTanggalIndo(el('metaTanggal').value);
+}
+
+async function loadDesaJson() {
+  try {
+    const res = await fetch('./desa.json');
+    if (!res.ok) throw new Error('Gagal memuat desa.json');
+    desaList = await res.json();
+  } catch {
+    desaList = [
+      { kode: '1', nama: 'Sampanahan' },
+      { kode: '2', nama: 'Sampanahan Hilir' },
+      { kode: '3', nama: 'Sukamaju' },
+      { kode: '4', nama: 'Banjarsari' }
+    ];
+  }
+
+  const metaDesa = el('metaDesa');
+  const inputDesa = el('inputDesa');
+  const filterDesa = el('filterDesa');
+
+  metaDesa.innerHTML = `<option value="">-- Semua / Pilih Desa --</option>`;
+  inputDesa.innerHTML = `<option value="">-- Pilih Desa --</option>`;
+  filterDesa.innerHTML = `<option value="">Semua Desa</option>`;
+
+  desaList.forEach((d) => {
+    metaDesa.appendChild(new Option(d.nama, d.nama));
+    inputDesa.appendChild(new Option(d.nama, d.nama));
+    filterDesa.appendChild(new Option(d.nama, d.nama));
+  });
+
+  const savedMeta = loadMeta();
+  if (savedMeta.desa) {
+    metaDesa.value = savedMeta.desa;
+    inputDesa.value = savedMeta.desa;
+  }
+}
+
+function calculateAge(dobStr) {
+  if (!dobStr) return '';
+  const dob = new Date(dobStr);
+  if (isNaN(dob.getTime())) return '';
+  const today = new Date();
+  let age = today.getFullYear() - dob.getFullYear();
+  const m = today.getMonth() - dob.getMonth();
+  if (m < 0 || (m === 0 && today.getDate() < dob.getDate())) {
+    age--;
+  }
+  return age >= 0 ? `${age} Thn` : '';
+}
+
+function parseNik(nik) {
+  const clean = (nik || '').replace(/\D/g, '');
+  if (clean.length !== 16) return null;
+
+  let dd = parseInt(clean.substring(6, 8), 10);
+  const mm = parseInt(clean.substring(8, 10), 10);
+  const yy = parseInt(clean.substring(10, 12), 10);
+
+  let jk = 'L';
+  if (dd > 40) {
+    jk = 'P';
+    dd -= 40;
+  }
+
+  if (dd < 1 || dd > 31 || mm < 1 || mm > 12) return null;
+
+  const currentYY = new Date().getFullYear() % 100;
+  const fullYear = yy <= currentYY ? 2000 + yy : 1900 + yy;
+  const dob = `${fullYear}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+  return { dob, jk };
+}
+
+function formatTanggalIndo(dateStr) {
+  if (!dateStr) return '-';
+  const d = new Date(`${dateStr}T00:00:00`);
+  if (isNaN(d.getTime())) return dateStr;
+  return d.toLocaleDateString('id-ID', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric'
+  });
+}
+
+function formatHariTanggalIndo(dateStr) {
+  if (!dateStr) return '-';
+  const d = new Date(`${dateStr}T00:00:00`);
+  if (isNaN(d.getTime())) return dateStr;
+  return d.toLocaleDateString('id-ID', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric'
+  });
+}
+
+function evalTD(tdStr) {
+  if (!tdStr || !tdStr.includes('/')) return { status: 'none', label: '' };
+  const [sysStr, diaStr] = tdStr.split('/');
+  const sys = parseInt(sysStr, 10);
+  const dia = parseInt(diaStr, 10);
+  if (isNaN(sys) || isNaN(dia)) return { status: 'none', label: '' };
+  if (sys >= 140 || dia >= 90) return { status: 'red', label: 'Hipertensi' };
+  if (sys >= 130 || dia >= 85) return { status: 'yellow', label: 'Waspada' };
+  return { status: 'green', label: 'Normal' };
+}
+
+function evalGula(val) {
+  const n = parseFloat(val);
+  if (isNaN(n)) return { status: 'none', label: '' };
+  if (n >= 200) return { status: 'red', label: 'Tinggi' };
+  if (n >= 140) return { status: 'yellow', label: 'Waspada' };
+  return { status: 'green', label: 'Normal' };
+}
+
+function evalKolesterol(val) {
+  const n = parseFloat(val);
+  if (isNaN(n)) return { status: 'none', label: '' };
+  if (n >= 240) return { status: 'red', label: 'Tinggi' };
+  if (n >= 200) return { status: 'yellow', label: 'Batas Atas' };
+  return { status: 'green', label: 'Normal' };
+}
+
+function evalAsamUrat(val, jk) {
+  const n = parseFloat(val);
+  if (isNaN(n)) return { status: 'none', label: '' };
+  const batas = jk === 'L' ? 7.0 : 6.0;
+  if (n > batas) return { status: 'red', label: 'Tinggi' };
+  return { status: 'green', label: 'Normal' };
+}
+
+function getFilteredRecords() {
+  const q = el('searchInput').value.trim().toLowerCase();
+  const fDesa = el('filterDesa').value;
+  const fJk = el('filterJk').value;
+  const fBpjs = el('filterBpjs').value;
+
+  return records.filter((r) => {
+    const matchQ =
+      !q ||
+      (r.nama || '').toLowerCase().includes(q) ||
+      (r.nik || '').toLowerCase().includes(q);
+    const matchDesa = !fDesa || r.desa === fDesa;
+    const matchJk = !fJk || r.jk === fJk;
+    const matchBpjs = !fBpjs || r.bpjs === fBpjs;
+    return matchQ && matchDesa && matchJk && matchBpjs;
+  });
+}
+
+function renderDashboard(filtered) {
+  let lCount = 0,
+    pCount = 0,
+    bpjsYa = 0,
+    bpjsTdk = 0;
+  let htCount = 0,
+    gulaCount = 0,
+    kolCount = 0,
+    auCount = 0;
+
+  filtered.forEach((r) => {
+    if (r.jk === 'L') lCount++;
+    if (r.jk === 'P') pCount++;
+    if (r.bpjs === 'Ya') bpjsYa++;
+    else bpjsTdk++;
+
+    if (evalTD(r.td).status === 'red') htCount++;
+    if (evalGula(r.gula).status === 'red') gulaCount++;
+    if (parseFloat(r.kolesterol) >= 200) kolCount++;
+    if (evalAsamUrat(r.asamUrat, r.jk).status === 'red') auCount++;
+  });
+
+  el('statTotal').textContent = filtered.length;
+  el('statGender').textContent = `L: ${lCount} | P: ${pCount}`;
+  el('statBpjsYa').textContent = bpjsYa;
+  el('statBpjsTdk').textContent = `Non-BPJS: ${bpjsTdk}`;
+  el('statHipertensi').textContent = htCount;
+  el('statGula').textContent = gulaCount;
+  el('statKolesterol').textContent = kolCount;
+  el('statAsamUrat').textContent = auCount;
+
+  const fDesa = el('filterDesa').value;
+  el('dashboardScope').textContent = fDesa ? `Desa: ${fDesa}` : 'Menampilkan semua desa';
+}
+
+function renderPill(ev) {
+  if (!ev || ev.status === 'none') return '';
+  return `<br><span class="pill pill-${ev.status}">${ev.label}</span>`;
+}
+
+function renderTable() {
+  const filtered = getFilteredRecords();
+  renderDashboard(filtered);
+  const tbody = el('tableBody');
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="14" style="padding:24px; color:#64748b;">
+          Belum ada data yang sesuai. Silakan tambahkan data baru atau reset filter.
+        </td>
+      </tr>
+    `;
+    return;
+  }
+
+  tbody.innerHTML = filtered
+    .map((r, idx) => {
+      const tdEv = evalTD(r.td);
+      const gulaEv = evalGula(r.gula);
+      const kolEv = evalKolesterol(r.kolesterol);
+      const auEv = evalAsamUrat(r.asamUrat, r.jk);
+      const ageText = r.umur || calculateAge(r.tglLahir);
+      const syncHtml =
+        r.syncStatus === 'pending'
+          ? `<div class="sync-tag pending">Menunggu Sinyal</div>`
+          : `<div class="sync-tag synced">Tersimpan</div>`;
+
+      return `
+        <tr>
+          <td>${idx + 1}</td>
+          <td class="text-left">
+            <strong>${escapeHtml(r.nama)}</strong>
+            <div class="hint no-print">${escapeHtml(r.desa || '-')}</div>
+            ${syncHtml}
+          </td>
+          <td>${escapeHtml(r.nik || '-')}</td>
+          <td>
+            ${formatTanggalIndo(r.tglLahir)}<br>
+            <small><strong>${escapeHtml(ageText)}</strong></small>
+          </td>
+          <td><strong>${escapeHtml(r.jk)}</strong></td>
+          <td>${r.bb || '-'}</td>
+          <td>${r.tb || '-'}</td>
+          <td>${r.lp || '-'}</td>
+          <td>${escapeHtml(r.td || '-')}${renderPill(tdEv)}</td>
+          <td>${r.gula || '-'}${renderPill(gulaEv)}</td>
+          <td>${r.kolesterol || '-'}${renderPill(kolEv)}</td>
+          <td>${r.asamUrat || '-'}${renderPill(auEv)}</td>
+          <td>
+            <span class="pill ${r.bpjs === 'Ya' ? 'pill-blue' : 'pill-gray'}">${escapeHtml(r.bpjs)}</span>
+            <span style="display:none;">${escapeHtml(r.bpjs)}</span>
+          </td>
+          <td class="col-action">
+            <button type="button" class="btn btn-warning btn-sm" onclick="window.editRecord('${r.id}')" title="Edit">✏️</button>
+            <button type="button" class="btn btn-danger btn-sm" onclick="window.deleteRecord('${r.id}')" title="Hapus">🗑️</button>
+          </td>
+        </tr>
+      `;
+    })
+    .join('');
+}
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+async function handleFormSubmit(e) {
+  e.preventDefault();
+
+  const editId = el('editId').value;
+  const nikClean = el('inputNik').value.replace(/\D/g, '');
+  if (nikClean && nikClean.length !== 16) {
+    showToast('NIK harus 16 digit angka (atau kosongkan).');
+    el('inputNik').focus();
+    return;
+  }
+
+  const nowMs = Date.now();
+  const existingRecord = editId ? records.find((r) => r.id === editId) : null;
+  const id =
+    editId || `PL-${nowMs}-${Math.random().toString(36).substring(2, 6)}`;
+
+  const record = {
+    id,
+    nama: el('inputNama').value.trim(),
+    nik: nikClean,
+    tglLahir: el('inputTglLahir').value,
+    umur: el('inputUmur').value || calculateAge(el('inputTglLahir').value),
+    jk: el('inputJk').value,
+    desa: el('inputDesa').value,
+    tanggalKegiatan: el('metaTanggal').value,
+    bb: el('inputBb').value,
+    tb: el('inputTb').value,
+    lp: el('inputLp').value,
+    td: el('inputTd').value.trim(),
+    gula: el('inputGula').value,
+    kolesterol: el('inputKolesterol').value,
+    asamUrat: el('inputAsamUrat').value,
+    bpjs: el('inputBpjs').value,
+    createdAt: existingRecord ? Number(existingRecord.createdAt || nowMs) : nowMs,
+    updatedAt: nowMs,
+    syncStatus: 'pending'
+  };
+
+  if (editId && existingRecord) {
+    records = records.map((item) => (item.id === editId ? record : item));
+  } else {
+    records.push(record);
+  }
+
+  saveLocalRecords();
+  renderTable();
+  updateConnectionStatus();
+  resetForm();
+
+  const cloudResult = editId
+    ? await updateLansiaInCloud(record)
+    : await saveLansiaToCloud(record);
+
+  if (cloudResult.ok && !cloudResult.queued) {
+    records = records.map((item) =>
+      item.id === id ? { ...item, syncStatus: 'synced' } : item
+    );
+    saveLocalRecords();
+    renderTable();
+    updateConnectionStatus();
+    showToast(
+      editId
+        ? 'Data diperbarui & tersinkron ke Firebase.'
+        : 'Data tersimpan & tersinkron ke Firebase.'
+    );
+  } else {
+    updateConnectionStatus();
+    showToast(
+      navigator.onLine
+        ? `${cloudResult.message} (Masuk antrean lokal)`
+        : 'Offline: Tersimpan lokal (Menunggu Sinyal).'
+    );
+  }
+}
+
+window.editRecord = function (id) {
+  const r = records.find((item) => item.id === id);
+  if (!r) return;
+
+  el('editId').value = r.id;
+  el('inputNama').value = r.nama || '';
+  el('inputNik').value = r.nik || '';
+  el('inputTglLahir').value = r.tglLahir || '';
+  el('inputUmur').value = r.umur || calculateAge(r.tglLahir);
+  el('inputJk').value = r.jk || 'L';
+  el('inputDesa').value = r.desa || el('metaDesa').value || '';
+  el('inputBb').value = r.bb ?? '';
+  el('inputTb').value = r.tb ?? '';
+  el('inputLp').value = r.lp ?? '';
+  el('inputTd').value = r.td || '';
+  el('inputGula').value = r.gula ?? '';
+  el('inputKolesterol').value = r.kolesterol ?? '';
+  el('inputAsamUrat').value = r.asamUrat ?? '';
+  el('inputBpjs').value = r.bpjs || 'Ya';
+
+  el('formHeading').textContent = `Edit Data Lansia: ${r.nama}`;
+  el('btnSubmit').textContent = '🔄 Update Data';
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+};
+
+window.deleteRecord = async function (id) {
+  if (!confirm('Hapus data lansia ini?')) return;
+
+  records = records.filter((r) => r.id !== id);
+  saveLocalRecords();
+  renderTable();
+  updateConnectionStatus();
+
+  const delResult = await deleteLansiaFromCloud(id);
+  updateConnectionStatus();
+
+  if (delResult.ok && !delResult.queued) {
+    showToast('Data dihapus dari lokal dan Firebase.');
+  } else {
+    showToast(
+      navigator.onLine
+        ? `${delResult.message} (Masuk antrean hapus lokal)`
+        : 'Offline: Penghapusan masuk antrean (Menunggu Sinyal).'
+    );
+  }
+};
+
+function resetForm() {
+  el('lansiaForm').reset();
+  el('editId').value = '';
+  el('inputUmur').value = '';
+  el('inputDesa').value = el('metaDesa').value || '';
+  el('formHeading').textContent = 'Input Data Pemeriksaan Lansia';
+  el('btnSubmit').textContent = '💾 Simpan Data Lansia';
+}
+
+function exportToExcel() {
+  const filtered = getFilteredRecords();
+  if (filtered.length === 0) {
+    showToast('Tidak ada data untuk diexport.');
+    return;
+  }
+
+  const rows = filtered.map((r, i) => ({
+    NO: i + 1,
+    Nama: r.nama,
+    'NIK KTP/KK': r.nik || '',
+    'Tanggal Lahir': formatTanggalIndo(r.tglLahir),
+    Umur: r.umur || calculateAge(r.tglLahir),
+    'Jenis Kelamin (L/P)': r.jk,
+    Desa: r.desa || '',
+    'BB (kg)': r.bb || '',
+    'TB (cm)': r.tb || '',
+    'LP (cm)': r.lp || '',
+    'Tekanan Darah': r.td || '',
+    'Gula Darah': r.gula || '',
+    Kolesterol: r.kolesterol || '',
+    'Asam Urat': r.asamUrat || '',
+    'Mempunyai BPJS (Ya/Tdk)': r.bpjs
+  }));
+
+  if (typeof XLSX !== 'undefined') {
+    const ws = XLSX.utils.json_to_sheet(rows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Posyandu Lansia 2027');
+    const desaName = (el('filterDesa').value || el('metaDesa').value || 'Semua').replace(
+      /\s+/g,
+      '_'
+    );
+    XLSX.writeFile(wb, `Posyandu_Lansia_2027_${desaName}.xlsx`);
+    showToast('File Excel berhasil diunduh.');
+  } else {
+    const headers = Object.keys(rows[0]);
+    const csv = [
+      headers.join(','),
+      ...rows.map((row) =>
+        headers.map((h) => `"${String(row[h]).replace(/"/g, '""')}"`).join(',')
+      )
+    ].join('\n');
+    downloadBlob(csv, 'Posyandu_Lansia_2027.csv', 'text/csv;charset=utf-8;');
+    showToast('Offline: Data diunduh dalam format CSV.');
+  }
+}
+
+function backupJson() {
+  const payload = {
+    app: 'FORMAT POSYANDU LANSIA 2027',
+    exportedAt: new Date().toISOString(),
+    meta: loadMeta(),
+    records
+  };
+  downloadBlob(
+    JSON.stringify(payload, null, 2),
+    'backup_posyandu_lansia_2027.json',
+    'application/json'
+  );
+  showToast('Backup JSON berhasil diunduh.');
+}
+
+function restoreJson(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = async (ev) => {
+    try {
+      const parsed = JSON.parse(ev.target.result);
+      const imported = Array.isArray(parsed) ? parsed : parsed.records;
+      if (!Array.isArray(imported)) throw new Error('Format tidak valid');
+
+      const map = new Map();
+      records.forEach((r) => map.set(r.id, r));
+
+      for (const r of imported) {
+        if (r && r.id && r.nama) {
+          const item = {
+            ...r,
+            updatedAt: Number(r.updatedAt || Date.now()),
+            syncStatus: 'pending'
+          };
+          map.set(item.id, item);
+          enqueueOfflineOperation({ type: 'upsert', id: item.id, data: item });
+        }
+      }
+
+      records = Array.from(map.values()).sort(
+        (a, b) => Number(a.createdAt || 0) - Number(b.createdAt || 0)
+      );
+      saveLocalRecords();
+      renderTable();
+      updateConnectionStatus();
+      showToast(`${imported.length} data berhasil di-restore.`);
+      await runSyncQueue(false);
+    } catch {
+      showToast('File JSON tidak valid.');
+    }
+    e.target.value = '';
+  };
+  reader.readAsText(file);
+}
+
+function downloadBlob(content, filename, type) {
+  const blob = new Blob([content], { type });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+let toastTimer;
+function showToast(msg) {
+  const t = el('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 3200);
+}
+
+function registerServiceWorker() {
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker
+      .register('./sw.js', { scope: './' })
+      .then((reg) => {
+        if (reg.waiting) {
+          reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+        }
+      })
+      .catch((err) => console.warn('Registrasi Service Worker gagal:', err));
+  }
+}
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  el('btnInstallPwa').style.display = 'inline-flex';
+});
+
+document.addEventListener('DOMContentLoaded', async () => {
+  const savedMeta = loadMeta();
+  el('metaPuskesmas').value =
+    savedMeta.puskesmas || 'UPTD Puskesmas Sampanahan';
+  el('metaTanggal').value =
+    savedMeta.tanggal || new Date().toISOString().split('T')[0];
+
+  loadLocalRecords();
+  await loadDesaJson();
+  updatePrintHeader();
+  renderTable();
+
+  const fbInit = initFirebaseClient();
+  updateConnectionStatus();
+  registerServiceWorker();
+
+  if (fbInit.ready) {
+    if (navigator.onLine) {
+      await runSyncQueue(false);
+    }
+    if (typeof unsubscribeRealtime === 'function') {
+      unsubscribeRealtime();
+    }
+    unsubscribeRealtime = subscribeLansiaRealtime(
+      (remoteItems) => {
+        records = mergeRemoteWithOfflineQueue(remoteItems);
+        saveLocalRecords();
+        renderTable();
+        updateConnectionStatus();
+      },
+      (errMsg) => {
+        console.warn('Listener Firestore:', errMsg);
+        updateConnectionStatus();
+      }
+    );
+  }
+
+  el('metaPuskesmas').addEventListener('input', saveMeta);
+  el('metaTanggal').addEventListener('change', saveMeta);
+  el('metaDesa').addEventListener('change', () => {
+    el('inputDesa').value = el('metaDesa').value;
+    saveMeta();
+  });
+
+  el('inputNik').addEventListener('input', () => {
+    const val = el('inputNik').value.replace(/\D/g, '');
+    el('inputNik').value = val;
+    const parsed = parseNik(val);
+    if (parsed) {
+      el('inputTglLahir').value = parsed.dob;
+      el('inputJk').value = parsed.jk;
+      el('inputUmur').value = calculateAge(parsed.dob);
+      el('nikHint').textContent = `Terdeteksi: ${formatTanggalIndo(parsed.dob)} (${parsed.jk === 'L' ? 'Laki-laki' : 'Perempuan'})`;
+    } else {
+      el('nikHint').textContent =
+        'Otomatis hitung tgl lahir & L/P jika 16 digit valid';
+    }
+  });
+
+  el('inputTglLahir').addEventListener('change', () => {
+    el('inputUmur').value = calculateAge(el('inputTglLahir').value);
+  });
+
+  el('lansiaForm').addEventListener('submit', handleFormSubmit);
+  el('btnReset').addEventListener('click', resetForm);
+  el('btnExportExcel').addEventListener('click', exportToExcel);
+  el('btnPrint').addEventListener('click', () => {
+    updatePrintHeader();
+    window.print();
+  });
+  el('btnBackupJson').addEventListener('click', backupJson);
+  el('inputRestoreJson').addEventListener('change', restoreJson);
+  el('btnSyncNow').addEventListener('click', () => runSyncQueue(true));
+
+  el('btnInstallPwa').addEventListener('click', async () => {
+    if (!deferredInstallPrompt) return;
+    deferredInstallPrompt.prompt();
+    await deferredInstallPrompt.userChoice;
+    deferredInstallPrompt = null;
+    el('btnInstallPwa').style.display = 'none';
+  });
+
+  ['searchInput', 'filterDesa', 'filterJk', 'filterBpjs'].forEach((id) => {
+    el(id).addEventListener('input', () => {
+      updatePrintHeader();
+      renderTable();
+    });
+    el(id).addEventListener('change', () => {
+      updatePrintHeader();
+      renderTable();
+    });
+  });
+
+  el('btnClearFilter').addEventListener('click', () => {
+    el('searchInput').value = '';
+    el('filterDesa').value = '';
+    el('filterJk').value = '';
+    el('filterBpjs').value = '';
+    updatePrintHeader();
+    renderTable();
+  });
+
+  window.addEventListener('online', async () => {
+    updateConnectionStatus();
+    showToast('Koneksi kembali online. Menyinkronkan data...');
+    await runSyncQueue(false);
+  });
+
+  window.addEventListener('offline', () => {
+    updateConnectionStatus();
+    showToast('Koneksi terputus (Offline). Data tetap tersimpan lokal.');
+  });
+});

@@ -1,0 +1,30 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "posyandu_lansia_2027",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "desa", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "posyandu_lansia_2027",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "tanggalKegiatan", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "posyandu_lansia_2027",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "desa", "order": "ASCENDING" },
+        { "fieldPath": "tanggalKegiatan", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "ASCENDING" }
+      ]
+    }
+  ],
+  "fieldOverrides": []
+}

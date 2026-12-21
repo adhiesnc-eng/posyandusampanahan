@@ -1,5 +1,5 @@
-const CACHE_NAME = 'posyandu-lansia-2027-v12';
-const ASSETS_TO_CACHE = [
+const CACHE_NAME = 'posyandu-lansia-2027-v13';
+const CORE_ASSETS = [
   './',
   './index.html',
   './style.css',
@@ -7,6 +7,14 @@ const ASSETS_TO_CACHE = [
   './firebase-config.js',
   './desa.json',
   './manifest.json'
+];
+
+const NETWORK_FIRST_PATHS = [
+  '/index.html',
+  '/style.css',
+  '/app.js',
+  '/firebase-config.js',
+  '/desa.json'
 ];
 
 const BYPASS_HOSTS = [
@@ -20,10 +28,19 @@ const BYPASS_HOSTS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches
-      .open(CACHE_NAME)
-      .then((cache) => cache.addAll(ASSETS_TO_CACHE))
-      .then(() => self.skipWaiting())
+    caches.open(CACHE_NAME).then(async (cache) => {
+      for (const asset of CORE_ASSETS) {
+        try {
+          const response = await fetch(asset, { cache: 'no-store' });
+          if (response && response.ok) {
+            await cache.put(asset, response);
+          }
+        } catch (err) {
+          console.warn('Gagal pre-cache aset:', asset, err);
+        }
+      }
+      await self.skipWaiting();
+    })
   );
 });
 
@@ -60,6 +77,38 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  const isNavigation = event.request.mode === 'navigate';
+  const isNetworkFirstFile = NETWORK_FIRST_PATHS.some((path) =>
+    requestUrl.pathname.endsWith(path)
+  );
+
+  if (isNavigation || isNetworkFirstFile) {
+    event.respondWith(
+      fetch(event.request)
+        .then((networkResponse) => {
+          if (networkResponse && networkResponse.status === 200) {
+            const clone = networkResponse.clone();
+            caches.open(CACHE_NAME).then((cache) => {
+              cache.put(event.request, clone);
+            });
+          }
+          return networkResponse;
+        })
+        .catch(async () => {
+          const cached = await caches.match(event.request);
+          if (cached) return cached;
+          if (isNavigation) {
+            return caches.match('./index.html');
+          }
+          return new Response('Offline', {
+            status: 503,
+            statusText: 'Service Unavailable'
+          });
+        })
+    );
+    return;
+  }
+
   event.respondWith(
     caches.match(event.request).then((cachedResponse) => {
       if (cachedResponse) {
@@ -78,9 +127,6 @@ self.addEventListener('fetch', (event) => {
           return networkResponse;
         })
         .catch(() => {
-          if (event.request.mode === 'navigate') {
-            return caches.match('./index.html');
-          }
           return new Response('Offline', {
             status: 503,
             statusText: 'Service Unavailable'

@@ -92,7 +92,41 @@
     </div>
   </div>
 
-  <!-- Pembungkus Konten Utama (Disembunyikan saat terkunci) -->
+  <!-- Popup / Modal Konfirmasi Hapus Data Warga -->
+  <div id="deleteModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="deleteModalTitle" style="display:none;">
+    <div class="modal-card delete-modal-card">
+      <div class="modal-header">
+        <h3 id="deleteModalTitle" class="delete-title">⚠️ Konfirmasi Hapus Data Warga</h3>
+        <button type="button" class="btn btn-secondary btn-sm" id="btnCloseDeleteModal" aria-label="Tutup popup">✕</button>
+      </div>
+
+      <p class="delete-desc">
+        Apakah Anda yakin ingin menghapus data pemeriksaan lansia berikut? Tindakan ini akan menghapus data dari perangkat lokal dan cloud (jika sudah tersinkronisasi).
+      </p>
+
+      <div class="delete-summary">
+        <div class="summary-row">
+          <span class="summary-label">Nama Lengkap</span>
+          <strong id="deleteTargetNama">-</strong>
+        </div>
+        <div class="summary-row">
+          <span class="summary-label">NIK KTP/KK</span>
+          <strong id="deleteTargetNik">-</strong>
+        </div>
+        <div class="summary-row">
+          <span class="summary-label">Desa</span>
+          <strong id="deleteTargetDesa">-</strong>
+        </div>
+      </div>
+
+      <div class="btn-group modal-actions-right">
+        <button type="button" class="btn btn-secondary" id="btnCancelDelete">Batal</button>
+        <button type="button" class="btn btn-danger" id="btnConfirmDelete">🗑️ Ya, Hapus Data</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pembungkus Konten Utama -->
   <div id="appContent" class="app-locked" aria-hidden="true">
 
     <!-- Header Utama -->

@@ -86,11 +86,12 @@ body {
   margin: 6px 0 18px;
 }
 
-/* Modal Ganti Sandi */
+/* Modal Ganti Sandi & Popup Konfirmasi Hapus */
 .modal-backdrop {
   position: fixed;
   inset: 0;
   background: rgba(15, 23, 42, 0.65);
+  backdrop-filter: blur(2px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -100,11 +101,11 @@ body {
 
 .modal-card {
   width: 100%;
-  max-width: 430px;
+  max-width: 440px;
   background: var(--surface);
   border-radius: 14px;
   padding: 20px;
-  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.28);
   border: 1px solid var(--border);
 }
 
@@ -112,13 +113,59 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 
 .modal-header h3 {
   font-size: 1.05rem;
   font-weight: 800;
   color: var(--primary-dark);
+}
+
+.modal-header h3.delete-title {
+  color: var(--danger);
+}
+
+.delete-desc {
+  font-size: 0.88rem;
+  color: var(--text-muted);
+  margin-bottom: 14px;
+}
+
+.delete-summary {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-bottom: 16px;
+}
+
+.summary-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 0.88rem;
+}
+
+.summary-label {
+  color: #7f1d1d;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.summary-row strong {
+  color: #0f172a;
+  text-align: right;
+  word-break: break-word;
+}
+
+.modal-actions-right {
+  justify-content: flex-end;
+  margin-top: 0;
 }
 
 /* Input Sandi + Tombol Mata */

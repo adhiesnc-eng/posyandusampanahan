@@ -928,7 +928,7 @@ function evalAsamUrat(val, jk) {
 }
 
 // =========================================================================
-// RENDER TABEL & DASHBOARD RINGKASAN (TERBATAS DESA JIKA KADER + BULAN + RT)
+// RENDER REKAP PER RT, DASHBOARD RINGKASAN & TABEL 13 KOLOM
 // =========================================================================
 function getEffectiveDesaFilter() {
   if (currentRole === 'kader' && assignedDesa) {
@@ -937,11 +937,10 @@ function getEffectiveDesaFilter() {
   return el('filterDesa').value;
 }
 
-function getFilteredRecords() {
+function getRecordsExcludingRtFilter() {
   const q = el('searchInput').value.trim().toLowerCase();
   const fBulan = el('filterBulan')?.value || '';
   const fDesa = getEffectiveDesaFilter();
-  const fRt = normalizeRt(el('filterRt')?.value || '');
   const fJk = el('filterJk').value;
   const fBpjs = el('filterBpjs').value;
 
@@ -955,11 +954,109 @@ function getFilteredRecords() {
       String(r.rt || '').toLowerCase().includes(q);
     const matchBulan = !fBulan || getRecordMonthKey(r) === fBulan;
     const matchDesa = !fDesa || r.desa === fDesa;
-    const matchRt = !fRt || rtNorm === fRt;
     const matchJk = !fJk || r.jk === fJk;
     const matchBpjs = !fBpjs || r.bpjs === fBpjs;
-    return matchQ && matchBulan && matchDesa && matchRt && matchJk && matchBpjs;
+    return matchQ && matchBulan && matchDesa && matchJk && matchBpjs;
   });
+}
+
+function getFilteredRecords() {
+  const fRt = normalizeRt(el('filterRt')?.value || '');
+  const base = getRecordsExcludingRtFilter();
+  if (!fRt) return base;
+  return base.filter((r) => normalizeRt(r.rt) === fRt);
+}
+
+window.selectRtSummary = function (rtKey) {
+  resetIdleLockTimer();
+  const filterRt = el('filterRt');
+  if (!filterRt) return;
+
+  const currentVal = normalizeRt(filterRt.value);
+  const nextVal = currentVal === rtKey ? '' : rtKey;
+  syncRtFilterOptions();
+  filterRt.value = nextVal;
+  updatePrintHeader();
+  renderTable();
+};
+
+function renderRtSummaryPanel() {
+  const grid = el('rtSummaryGrid');
+  const metaEl = el('rtSummaryMeta');
+  const btnResetRt = el('btnResetRtFilter');
+  if (!grid || !metaEl) return;
+
+  const activeRt = normalizeRt(el('filterRt')?.value || '');
+  const pool = getRecordsExcludingRtFilter();
+
+  if (btnResetRt) {
+    btnResetRt.style.display = activeRt ? 'inline-flex' : 'none';
+  }
+
+  if (pool.length === 0) {
+    metaEl.textContent = '0 RT terdata';
+    grid.innerHTML = `<div class="rt-empty-note">Belum ada data lansia untuk direkap per RT pada filter saat ini.</div>`;
+    return;
+  }
+
+  const buckets = new Map();
+  pool.forEach((r) => {
+    const norm = normalizeRt(r.rt);
+    const key = norm || '__TANPA_RT__';
+    if (!buckets.has(key)) {
+      buckets.set(key, {
+        key,
+        label: norm || 'Tanpa RT',
+        total: 0,
+        lCount: 0,
+        pCount: 0,
+        htCount: 0
+      });
+    }
+    const item = buckets.get(key);
+    item.total++;
+    if (r.jk === 'L') item.lCount++;
+    if (r.jk === 'P') item.pCount++;
+    if (evalTD(r.td).status === 'red') item.htCount++;
+  });
+
+  const sortedItems = Array.from(buckets.values()).sort((a, b) => {
+    if (a.key === '__TANPA_RT__') return 1;
+    if (b.key === '__TANPA_RT__') return -1;
+    return a.label.localeCompare(b.label, 'id', {
+      numeric: true,
+      sensitivity: 'base'
+    });
+  });
+
+  metaEl.textContent = `${sortedItems.length} kelompok RT • Total ${pool.length} lansia`;
+
+  grid.innerHTML = sortedItems
+    .map((b) => {
+      const isSelected = activeRt && activeRt === b.key;
+      const htBadge =
+        b.htCount > 0
+          ? `<span class="rt-risk-tag">HT: ${b.htCount}</span>`
+          : '';
+      const escapedKey = escapeHtml(b.key);
+
+      return `
+        <button
+          type="button"
+          class="rt-card ${isSelected ? 'is-active' : ''}"
+          onclick="window.selectRtSummary('${escapedKey}')"
+          title="Klik untuk memfilter tabel ke ${escapeHtml(b.label)}"
+        >
+          <div class="rt-card-top">
+            <span class="rt-card-name">${escapeHtml(b.label)}</span>
+            ${htBadge}
+          </div>
+          <div class="rt-card-count">${b.total} <small>Lansia</small></div>
+          <div class="rt-card-sub">L: ${b.lCount} • P: ${b.pCount}</div>
+        </button>
+      `;
+    })
+    .join('');
 }
 
 function renderDashboard(filtered) {
@@ -1007,7 +1104,7 @@ function renderDashboard(filtered) {
     scopeParts.push('Semua desa');
   }
   if (fRt) {
-    scopeParts.push(fRt);
+    scopeParts.push(fRt === '__TANPA_RT__' ? 'Tanpa RT' : fRt);
   }
   if (bulanLabel) {
     scopeParts.push(`Bulan ${bulanLabel}`);
@@ -1022,6 +1119,7 @@ function renderPill(ev) {
 }
 
 function renderTable(forceFullNik = false) {
+  renderRtSummaryPanel();
   const filtered = getFilteredRecords();
   renderDashboard(filtered);
   const tbody = el('tableBody');
@@ -1538,6 +1636,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (e.target === el('deleteModal')) closeDeleteModal();
   });
   el('btnConfirmDelete').addEventListener('click', confirmDeleteAction);
+
+  // Tombol reset filter RT dari panel rekap RT
+  if (el('btnResetRtFilter')) {
+    el('btnResetRtFilter').addEventListener('click', () => {
+      resetIdleLockTimer();
+      if (el('filterRt')) el('filterRt').value = '';
+      updatePrintHeader();
+      renderTable();
+    });
+  }
 
   // Tombol Esc untuk menutup modal yang terbuka
   window.addEventListener('keydown', (e) => {

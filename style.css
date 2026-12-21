@@ -408,6 +408,91 @@ body {
 }
 .stat-box.success .value { color: var(--success); }
 
+/* Panel Rekap Jumlah Lansia per RT */
+.rt-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.rt-empty-note {
+  grid-column: 1 / -1;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  padding: 8px 4px;
+}
+
+.rt-card {
+  width: 100%;
+  text-align: left;
+  background: var(--surface-subtle);
+  border: 1.5px solid var(--border);
+  border-left: 4px solid var(--primary);
+  border-radius: 12px;
+  padding: 11px 12px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: border-color 0.15s, background-color 0.15s, box-shadow 0.15s, transform 0.1s;
+}
+
+.rt-card:hover {
+  background: #f0fdfa;
+  border-color: var(--primary);
+}
+
+.rt-card:active {
+  transform: scale(0.99);
+}
+
+.rt-card.is-active {
+  background: #ccfbf1;
+  border-color: var(--primary-dark);
+  box-shadow: 0 0 0 2px rgba(15, 118, 110, 0.22);
+}
+
+.rt-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.rt-card-name {
+  font-size: 0.84rem;
+  font-weight: 800;
+  color: var(--primary-dark);
+}
+
+.rt-risk-tag {
+  font-size: 0.68rem;
+  font-weight: 800;
+  background: #fee2e2;
+  color: #991b1b;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.rt-card-count {
+  font-size: 1.32rem;
+  font-weight: 800;
+  color: var(--text);
+  line-height: 1.15;
+}
+
+.rt-card-count small {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.rt-card-sub {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
 /* Sub-kelompok Form Input */
 .form-section-label {
   font-size: 0.78rem;
@@ -693,6 +778,10 @@ tbody tr:hover {
     border-radius: 12px;
   }
 
+  .rt-summary-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
   .header-actions .btn-sm {
     padding: 6px 9px;
     font-size: 0.74rem;
@@ -732,6 +821,7 @@ tbody tr:hover {
   .app-header,
   .card-form,
   .card-dashboard,
+  .card-rt-summary,
   .toolbar,
   .col-action,
   .sync-tag,

@@ -54,7 +54,7 @@
             </button>
           </div>
           <span class="hint" id="defaultPassHint">
-            Default Petugas PKM: <strong>pkm2027</strong> • Default Kader Desa: <strong>kader2027</strong>
+            Default Petugas PKM: <strong>pkm2027</strong> • Kader Desa: <strong>kader2027</strong>
           </span>
         </div>
 
@@ -212,10 +212,10 @@
       <section class="card card-dashboard">
         <div class="card-title">
           <span>Ringkasan &amp; Deteksi Dini Risiko</span>
-          <span class="hint" id="dashboardScope">Menampilkan semua data</span>
+          <span class="badge-scope" id="dashboardScope">Menampilkan semua data</span>
         </div>
         <div class="stats-grid">
-          <div class="stat-box">
+          <div class="stat-box accent-primary">
             <span class="label">Total Lansia</span>
             <span class="value" id="statTotal">0</span>
             <span class="sub" id="statGender">L: 0 | P: 0</span>
@@ -256,6 +256,8 @@
         </div>
         <form id="lansiaForm" autocomplete="off">
           <input type="hidden" id="editId" value="" />
+
+          <div class="form-section-label">1. Identitas Lansia &amp; Wilayah</div>
           <div class="form-grid">
             <div class="form-group span-2">
               <label for="inputNama">Nama Lengkap *</label>
@@ -294,6 +296,17 @@
             </div>
 
             <div class="form-group">
+              <label for="inputBpjs">Mempunyai BPJS (Ya/Tdk) *</label>
+              <select id="inputBpjs" required>
+                <option value="Ya">Ya</option>
+                <option value="Tdk">Tdk</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-section-label">2. Hasil Pemeriksaan Fisik &amp; Laboratorium</div>
+          <div class="form-grid">
+            <div class="form-group">
               <label for="inputBb">BB (kg)</label>
               <input type="number" id="inputBb" step="0.1" placeholder="Contoh: 58.5" />
             </div>
@@ -327,14 +340,6 @@
               <label for="inputAsamUrat">Asam Urat (mg/dL)</label>
               <input type="number" id="inputAsamUrat" step="0.1" placeholder="Contoh: 5.5" />
             </div>
-
-            <div class="form-group">
-              <label for="inputBpjs">Mempunyai BPJS (Ya/Tdk) *</label>
-              <select id="inputBpjs" required>
-                <option value="Ya">Ya</option>
-                <option value="Tdk">Tdk</option>
-              </select>
-            </div>
           </div>
 
           <div class="btn-group">
@@ -352,7 +357,7 @@
       <section class="card">
         <div class="card-title no-print">
           <span>Daftar Pemeriksaan Lansia (13 Kolom Resmi)</span>
-          <div class="btn-group" style="margin-top:0;">
+          <div class="btn-group table-actions" style="margin-top:0;">
             <button type="button" class="btn btn-outline btn-sm" id="btnToggleNik" title="Samarkan atau tampilkan NIK di layar">
               🛡️ <span id="toggleNikText">Sensor NIK: Aktif</span>
             </button>
@@ -442,7 +447,7 @@
                 <th style="width:74px;">Kolesterol</th>
                 <th style="width:64px;">Asam<br>Urat</th>
                 <th style="width:76px;">Mempunyai<br>BPJS<br>(Ya/Tdk)</th>
-                <th class="col-action" style="width:105px;">Aksi</th>
+                <th class="col-action" style="width:112px;">Aksi</th>
               </tr>
             </thead>
             <tbody id="tableBody">

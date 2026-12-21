@@ -22,6 +22,21 @@ const DEFAULT_KADER_PASS = 'kader2027';
 const SESSION_MAX_AGE_MS = 12 * 60 * 60 * 1000; // Sesi berlaku 12 jam saat reload
 const IDLE_LOCK_MS = 30 * 60 * 1000; // Kunci otomatis bila tidak ada aktivitas 30 menit
 
+const MONTH_LABELS = {
+  '01': '01 - Januari',
+  '02': '02 - Februari',
+  '03': '03 - Maret',
+  '04': '04 - April',
+  '05': '05 - Mei',
+  '06': '06 - Juni',
+  '07': '07 - Juli',
+  '08': '08 - Agustus',
+  '09': '09 - September',
+  '10': '10 - Oktober',
+  '11': '11 - November',
+  '12': '12 - Desember'
+};
+
 let records = [];
 let desaList = [];
 let unsubscribeRealtime = null;
@@ -193,7 +208,6 @@ function applyRolePermissionsToUI() {
       : 'UPTD Puskesmas Sampanahan • Akses Seluruh Desa & Kelola Sandi';
   }
 
-  // Tombol Kelola Sandi (PKM & Kader) hanya muncul untuk Petugas PKM
   if (btnChangePass) {
     btnChangePass.style.display = isKader ? 'none' : 'inline-flex';
   }
@@ -664,9 +678,15 @@ function updatePrintHeader() {
       ? assignedDesa
       : el('metaDesa').value || el('filterDesa').value || 'Semua Desa';
 
+  const bulanVal = el('filterBulan')?.value || '';
+  const bulanLabel = bulanVal ? MONTH_LABELS[bulanVal] || bulanVal : 'Semua Bulan';
+
   el('printPuskesmas').textContent =
     el('metaPuskesmas').value.trim() || 'UPTD Puskesmas Sampanahan';
   el('printDesa').textContent = effectiveDesa;
+  if (el('printBulan')) {
+    el('printBulan').textContent = bulanLabel;
+  }
   el('printTanggal').textContent = formatHariTanggalIndo(el('metaTanggal').value);
   el('printSigDate').textContent = formatTanggalIndo(el('metaTanggal').value);
 }
@@ -714,8 +734,26 @@ async function loadDesaJson() {
 }
 
 // =========================================================================
-// UTILITAS TANGGAL, UMUR & PARSING NIK 16 DIGIT
+// UTILITAS TANGGAL, BULAN, UMUR & PARSING NIK 16 DIGIT
 // =========================================================================
+function getRecordMonthKey(record) {
+  const tgl = String(record?.tanggalKegiatan || '').trim();
+  if (tgl) {
+    const parts = tgl.split('-');
+    if (parts.length >= 2 && parts[1]) {
+      return parts[1].padStart(2, '0');
+    }
+  }
+  const ts = Number(record?.createdAt || record?.updatedAt || 0);
+  if (ts > 0) {
+    const dt = new Date(ts);
+    if (!isNaN(dt.getTime())) {
+      return String(dt.getMonth() + 1).padStart(2, '0');
+    }
+  }
+  return '';
+}
+
 function calculateAge(dobStr) {
   if (!dobStr) return '';
   const dob = new Date(dobStr);
@@ -813,7 +851,7 @@ function evalAsamUrat(val, jk) {
 }
 
 // =========================================================================
-// RENDER TABEL & DASHBOARD RINGKASAN (TERBATAS DESA JIKA KADER)
+// RENDER TABEL & DASHBOARD RINGKASAN (TERBATAS DESA JIKA KADER + BULAN)
 // =========================================================================
 function getEffectiveDesaFilter() {
   if (currentRole === 'kader' && assignedDesa) {
@@ -824,6 +862,7 @@ function getEffectiveDesaFilter() {
 
 function getFilteredRecords() {
   const q = el('searchInput').value.trim().toLowerCase();
+  const fBulan = el('filterBulan')?.value || '';
   const fDesa = getEffectiveDesaFilter();
   const fJk = el('filterJk').value;
   const fBpjs = el('filterBpjs').value;
@@ -833,10 +872,11 @@ function getFilteredRecords() {
       !q ||
       (r.nama || '').toLowerCase().includes(q) ||
       (r.nik || '').toLowerCase().includes(q);
+    const matchBulan = !fBulan || getRecordMonthKey(r) === fBulan;
     const matchDesa = !fDesa || r.desa === fDesa;
     const matchJk = !fJk || r.jk === fJk;
     const matchBpjs = !fBpjs || r.bpjs === fBpjs;
-    return matchQ && matchDesa && matchJk && matchBpjs;
+    return matchQ && matchBulan && matchDesa && matchJk && matchBpjs;
   });
 }
 
@@ -872,13 +912,22 @@ function renderDashboard(filtered) {
   el('statAsamUrat').textContent = auCount;
 
   const fDesa = getEffectiveDesaFilter();
+  const fBulan = el('filterBulan')?.value || '';
+  const bulanLabel = fBulan ? MONTH_LABELS[fBulan] || fBulan : '';
+
+  const scopeParts = [];
   if (currentRole === 'kader' && assignedDesa) {
-    el('dashboardScope').textContent = `Khusus Kader Desa: ${assignedDesa}`;
+    scopeParts.push(`Kader Desa: ${assignedDesa}`);
+  } else if (fDesa) {
+    scopeParts.push(`Desa: ${fDesa}`);
   } else {
-    el('dashboardScope').textContent = fDesa
-      ? `Desa: ${fDesa}`
-      : 'Menampilkan semua desa';
+    scopeParts.push('Semua desa');
   }
+  if (bulanLabel) {
+    scopeParts.push(`Bulan ${bulanLabel}`);
+  }
+
+  el('dashboardScope').textContent = scopeParts.join(' • ');
 }
 
 function renderPill(ev) {
@@ -916,13 +965,16 @@ function renderTable(forceFullNik = false) {
 
       const nikDisplay = formatNikForDisplay(r.nik, forceFullNik);
       const nikFull = escapeHtml(r.nik || '-');
+      const tglKunjunganLabel = r.tanggalKegiatan
+        ? ` • ${formatTanggalIndo(r.tanggalKegiatan)}`
+        : '';
 
       return `
         <tr>
           <td>${idx + 1}</td>
           <td class="text-left">
             <strong>${escapeHtml(r.nama)}</strong>
-            <div class="hint no-print">${escapeHtml(r.desa || '-')}</div>
+            <div class="hint no-print">${escapeHtml(r.desa || '-')}${escapeHtml(tglKunjunganLabel)}</div>
             ${syncHtml}
           </td>
           <td>
@@ -970,13 +1022,12 @@ function escapeHtml(str) {
 }
 
 // =========================================================================
-// CRUD: TAMBAH, EDIT, HAPUS (INSTAN LOKAL + SINKRON FIREBASE)
+// CRUD: TAMBAH (MENDUKUNG KUNJUNGAN BULANAN), EDIT, HAPUS
 // =========================================================================
 async function handleFormSubmit(e) {
   e.preventDefault();
   resetIdleLockTimer();
 
-  const editId = el('editId').value;
   const nikClean = el('inputNik').value.replace(/\D/g, '');
   if (nikClean && nikClean.length !== 16) {
     showToast('NIK harus 16 digit angka (atau kosongkan).');
@@ -984,13 +1035,17 @@ async function handleFormSubmit(e) {
     return;
   }
 
+  const editId = el('editId').value;
+  const isEdit = Boolean(editId);
   const targetDesa =
     currentRole === 'kader' && assignedDesa
       ? assignedDesa
       : el('inputDesa').value;
 
   const nowMs = Date.now();
-  const existingRecord = editId ? records.find((r) => r.id === editId) : null;
+  const existingRecord = isEdit
+    ? records.find((r) => r.id === editId)
+    : null;
   const id =
     editId || `PL-${nowMs}-${Math.random().toString(36).substring(2, 6)}`;
 
@@ -1016,8 +1071,8 @@ async function handleFormSubmit(e) {
     syncStatus: 'pending'
   };
 
-  if (editId && existingRecord) {
-    records = records.map((item) => (item.id === editId ? record : item));
+  if (isEdit) {
+    records = records.map((item) => (item.id === id ? record : item));
   } else {
     records.push(record);
   }
@@ -1027,7 +1082,7 @@ async function handleFormSubmit(e) {
   updateConnectionStatus();
   resetForm();
 
-  const cloudResult = editId
+  const cloudResult = isEdit
     ? await updateLansiaInCloud(record)
     : await saveLansiaToCloud(record);
 
@@ -1039,7 +1094,7 @@ async function handleFormSubmit(e) {
     renderTable();
     updateConnectionStatus();
     showToast(
-      editId
+      isEdit
         ? 'Data diperbarui & tersinkron ke Firebase.'
         : 'Data tersimpan & tersinkron ke Firebase.'
     );
@@ -1112,6 +1167,7 @@ function exportToExcel() {
 
   const rows = filtered.map((r, i) => ({
     NO: i + 1,
+    'Tanggal Kunjungan': formatTanggalIndo(r.tanggalKegiatan),
     Nama: r.nama,
     'NIK KTP/KK': String(r.nik || ''),
     'Tanggal Lahir': formatTanggalIndo(r.tglLahir),
@@ -1136,7 +1192,8 @@ function exportToExcel() {
       /\s+/g,
       '_'
     );
-    XLSX.writeFile(wb, `Posyandu_Lansia_2027_${desaName}.xlsx`);
+    const bulanKey = el('filterBulan')?.value || 'Semua_Bulan';
+    XLSX.writeFile(wb, `Posyandu_Lansia_2027_${desaName}_${bulanKey}.xlsx`);
     showToast('File Excel berhasil diunduh (NIK lengkap).');
   } else {
     const headers = Object.keys(rows[0]);
@@ -1463,23 +1520,28 @@ document.addEventListener('DOMContentLoaded', async () => {
     el('btnInstallPwa').style.display = 'none';
   });
 
-  // Filter Real-Time
-  ['searchInput', 'filterDesa', 'filterJk', 'filterBpjs'].forEach((id) => {
-    el(id).addEventListener('input', () => {
-      updatePrintHeader();
-      renderTable();
-    });
-    el(id).addEventListener('change', () => {
-      if (id === 'filterDesa' && currentRole === 'kader' && assignedDesa) {
-        el('filterDesa').value = assignedDesa;
-      }
-      updatePrintHeader();
-      renderTable();
-    });
-  });
+  // Filter Real-Time (Termasuk Filter Bulan)
+  ['searchInput', 'filterBulan', 'filterDesa', 'filterJk', 'filterBpjs'].forEach(
+    (id) => {
+      const node = el(id);
+      if (!node) return;
+      node.addEventListener('input', () => {
+        updatePrintHeader();
+        renderTable();
+      });
+      node.addEventListener('change', () => {
+        if (id === 'filterDesa' && currentRole === 'kader' && assignedDesa) {
+          el('filterDesa').value = assignedDesa;
+        }
+        updatePrintHeader();
+        renderTable();
+      });
+    }
+  );
 
   el('btnClearFilter').addEventListener('click', () => {
     el('searchInput').value = '';
+    if (el('filterBulan')) el('filterBulan').value = '';
     if (currentRole === 'kader' && assignedDesa) {
       el('filterDesa').value = assignedDesa;
     } else {

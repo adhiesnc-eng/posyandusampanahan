@@ -11,21 +11,36 @@
 </head>
 <body>
 
-  <!-- Layar Kunci Sandi (PIN / Sandi Akses) -->
+  <!-- Layar Kunci Sandi (Petugas PKM vs Kader Desa) -->
   <div id="lockScreen" class="lock-screen" role="dialog" aria-modal="true" aria-labelledby="lockTitle">
     <div class="lock-card">
       <div class="lock-badge">🔒 KEAMANAN DATA WARGA</div>
       <h2 id="lockTitle">FORMAT POSYANDU LANSIA 2027</h2>
-      <p class="lock-sub">UPTD Puskesmas Sampanahan • Masukkan sandi akses untuk membuka data &amp; NIK lansia</p>
+      <p class="lock-sub">UPTD Puskesmas Sampanahan • Masuk sesuai peran Petugas PKM atau Kader Desa</p>
 
       <form id="unlockForm" autocomplete="off">
+        <div class="form-group" style="margin-bottom:12px;">
+          <label for="loginRoleSelect">Mode / Peran Masuk</label>
+          <select id="loginRoleSelect">
+            <option value="pkm">Petugas PKM / Admin (Semua Desa)</option>
+            <option value="kader">Kader Desa (Khusus 1 Desa)</option>
+          </select>
+        </div>
+
+        <div class="form-group" id="loginDesaGroup" style="display:none; margin-bottom:12px;">
+          <label for="loginDesaSelect">Pilih Desa Kader</label>
+          <select id="loginDesaSelect">
+            <option value="">-- Memuat daftar desa... --</option>
+          </select>
+        </div>
+
         <div class="form-group">
           <label for="unlockPassword">Sandi Akses / PIN</label>
           <div class="password-box">
             <input
               type="password"
               id="unlockPassword"
-              placeholder="Masukkan sandi (default: 2027)"
+              placeholder="Masukkan sandi akses"
               required
             />
             <button
@@ -38,7 +53,9 @@
               👁️
             </button>
           </div>
-          <span class="hint">Sandi awal default: <strong>2027</strong> (dapat diganti di dalam aplikasi)</span>
+          <span class="hint" id="defaultPassHint">
+            Default Petugas PKM: <strong>pkm2027</strong> • Default Kader Desa: <strong>kader2027</strong>
+          </span>
         </div>
 
         <p id="lockError" class="error-text" role="alert"></p>
@@ -50,18 +67,25 @@
     </div>
   </div>
 
-  <!-- Modal Ganti Sandi -->
+  <!-- Modal Kelola Sandi (Petugas PKM & Kader Per Desa) -->
   <div id="changePassModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="changePassTitle" style="display:none;">
     <div class="modal-card">
       <div class="modal-header">
-        <h3 id="changePassTitle">🔑 Ganti Sandi Akses</h3>
+        <h3 id="changePassTitle">🔑 Kelola Sandi (PKM &amp; Kader)</h3>
         <button type="button" class="btn btn-secondary btn-sm" id="btnClosePassModal" aria-label="Tutup modal">✕</button>
       </div>
       <form id="changePassForm" autocomplete="off">
         <div class="form-group" style="margin-bottom:10px;">
-          <label for="oldPassword">Sandi Lama *</label>
+          <label for="managePassTarget">Target Akun Sandi *</label>
+          <select id="managePassTarget">
+            <option value="pkm">Petugas PKM / Admin (Semua Desa)</option>
+          </select>
+        </div>
+
+        <div class="form-group" style="margin-bottom:10px;">
+          <label for="oldPassword">Sandi Lama Akun Target *</label>
           <div class="password-box">
-            <input type="password" id="oldPassword" required placeholder="Masukkan sandi saat ini" />
+            <input type="password" id="oldPassword" required placeholder="Masukkan sandi lama akun target" />
             <button type="button" class="btn-eye" data-target="oldPassword" title="Tampilkan / Sembunyikan Sandi">👁️</button>
           </div>
         </div>
@@ -134,9 +158,10 @@
       <div class="header-inner">
         <div class="brand">
           <h1>FORMAT POSYANDU LANSIA 2027</h1>
-          <p>UPTD Puskesmas Sampanahan • PWA Offline-First &amp; Firebase</p>
+          <p id="roleSubtitle">UPTD Puskesmas Sampanahan • PWA Offline-First &amp; Firebase</p>
         </div>
         <div class="header-actions">
+          <span id="roleBadge" class="role-pill">Peran: -</span>
           <div id="connectionStatus" class="status-badge online">
             <span class="status-dot"></span>
             <span id="connectionText">Online (Tersinkronisasi)</span>
@@ -144,8 +169,8 @@
           <button id="btnSyncNow" class="btn btn-secondary btn-sm" type="button" title="Sinkronkan data offline ke Firebase">
             🔄 Sinkronkan (<span id="pendingCount">0</span>)
           </button>
-          <button id="btnChangePass" class="btn btn-secondary btn-sm" type="button" title="Ganti sandi keamanan">
-            🔑 Ganti Sandi
+          <button id="btnChangePass" class="btn btn-secondary btn-sm" type="button" title="Kelola sandi Petugas PKM & Kader Desa">
+            🔑 Kelola Sandi
           </button>
           <button id="btnLockApp" class="btn btn-danger btn-sm" type="button" title="Kunci aplikasi sekarang">
             🔒 Kunci
@@ -163,7 +188,7 @@
       <section class="card no-print">
         <div class="card-title">
           <span>Identitas Kegiatan Posyandu</span>
-          <span class="hint">Otomatis muncul di kop cetak PDF/A4 Landscape</span>
+          <span class="hint" id="metaDesaHint">Otomatis muncul di kop cetak PDF/A4 Landscape</span>
         </div>
         <div class="meta-grid">
           <div class="form-group">

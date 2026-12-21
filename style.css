@@ -33,6 +33,129 @@ body {
   padding-bottom: 40px;
 }
 
+/* Status Terkunci */
+.app-locked {
+  display: none;
+}
+
+.lock-screen {
+  position: fixed;
+  inset: 0;
+  background: linear-gradient(135deg, #0f172a, #115e59);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 200;
+}
+
+.lock-screen.hidden {
+  display: none;
+}
+
+.lock-card {
+  width: 100%;
+  max-width: 420px;
+  background: var(--surface);
+  border-radius: 16px;
+  padding: 24px;
+  box-shadow: 0 20px 45px rgba(0, 0, 0, 0.35);
+  border: 1px solid #e2e8f0;
+}
+
+.lock-badge {
+  display: inline-block;
+  background: var(--primary-light);
+  color: var(--primary-dark);
+  font-size: 0.75rem;
+  font-weight: 800;
+  padding: 4px 10px;
+  border-radius: 999px;
+  margin-bottom: 10px;
+}
+
+.lock-card h2 {
+  font-size: 1.2rem;
+  color: var(--text);
+  font-weight: 800;
+}
+
+.lock-sub {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  margin: 6px 0 18px;
+}
+
+/* Modal Ganti Sandi */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.65);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 150;
+}
+
+.modal-card {
+  width: 100%;
+  max-width: 430px;
+  background: var(--surface);
+  border-radius: 14px;
+  padding: 20px;
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.25);
+  border: 1px solid var(--border);
+}
+
+.modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 14px;
+}
+
+.modal-header h3 {
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: var(--primary-dark);
+}
+
+/* Input Sandi + Tombol Mata */
+.password-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.password-box input {
+  padding-right: 44px;
+}
+
+.btn-eye {
+  position: absolute;
+  right: 8px;
+  background: transparent;
+  border: none;
+  font-size: 1rem;
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 6px;
+  line-height: 1;
+}
+
+.btn-eye:hover {
+  background: #f1f5f9;
+}
+
+.error-text {
+  color: var(--danger);
+  font-size: 0.8rem;
+  font-weight: 700;
+  margin-top: 8px;
+  min-height: 18px;
+}
+
 /* Header & Status Bar */
 .app-header {
   background: linear-gradient(135deg, var(--primary-dark), var(--primary));
@@ -277,6 +400,10 @@ input[readonly] {
   transition: transform 0.1s, opacity 0.15s, background-color 0.15s;
 }
 
+.btn-block {
+  width: 100%;
+}
+
 .btn:active {
   transform: scale(0.98);
 }
@@ -426,7 +553,7 @@ tbody tr:hover {
   font-size: 0.88rem;
   font-weight: 600;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
-  z-index: 100;
+  z-index: 300;
   opacity: 0;
   transform: translateY(15px);
   pointer-events: none;
@@ -454,6 +581,12 @@ tbody tr:hover {
     font-size: 10pt;
   }
 
+  .app-locked {
+    display: block !important;
+  }
+
+  .lock-screen,
+  .modal-backdrop,
   .no-print,
   .app-header,
   .card-form,

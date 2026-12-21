@@ -80,22 +80,22 @@ export function initFirebaseClient() {
 export function formatFirebaseError(error) {
   const code = error?.code || '';
   if (code === 'permission-denied') {
-    return 'Akses ditolak oleh Firestore Rules. Periksa aturan di Firebase Console.';
+    return 'Akses ditolak (permission-denied): periksa Firestore Rules di Firebase Console.';
   }
   if (
     code === 'unavailable' ||
     code === 'failed-precondition' ||
     code === 'deadline-exceeded'
   ) {
-    return 'Koneksi ke server Firestore belum tersedia. Data aman di antrean lokal.';
+    return 'Koneksi ke Firestore belum tersedia (jaringan/server). Data tetap aman di antrean lokal.';
   }
   if (code === 'invalid-argument') {
-    return 'Format data tidak sesuai dengan aturan Firestore.';
+    return 'Format data tidak sesuai (invalid-argument) dengan aturan Firestore.';
   }
   if (code === 'not-found') {
-    return 'Dokumen atau koleksi Firestore tidak ditemukan.';
+    return 'Koleksi atau dokumen Firestore tidak ditemukan.';
   }
-  return error?.message || 'Terjadi kendala saat menghubungkan ke Firebase.';
+  return error?.message || 'Terjadi kendala saat sinkronisasi ke Firebase.';
 }
 
 export function getOfflineQueue() {
@@ -135,7 +135,7 @@ export function removeOfflineOperation(id) {
   return updated;
 }
 
-function normalizeCloudRecord(record) {
+export function normalizeCloudRecord(record) {
   const nowMs = Date.now();
   return {
     id: String(record.id),
@@ -262,26 +262,62 @@ export async function deleteLansiaFromCloud(id) {
   }
 }
 
-export async function flushOfflineQueue() {
+/**
+ * Mengirim seluruh operasi di antrean offline DAN record lokal berstatus `pending`
+ * (meski belum ada di antrean terpisah) ke Firestore koleksi `posyandu_lansia_2027`.
+ */
+export async function flushOfflineQueue(extraPendingRecords = []) {
   const queue = getOfflineQueue();
-  if (!isCloudReady() || !navigator.onLine || queue.length === 0) {
+  const combinedOpsMap = new Map();
+
+  for (const item of queue) {
+    if (item && item.id) {
+      combinedOpsMap.set(String(item.id), {
+        type: item.type === 'delete' ? 'delete' : 'upsert',
+        id: String(item.id),
+        data: item.data || null
+      });
+    }
+  }
+
+  if (Array.isArray(extraPendingRecords)) {
+    for (const rec of extraPendingRecords) {
+      if (rec && rec.id && !combinedOpsMap.has(String(rec.id))) {
+        combinedOpsMap.set(String(rec.id), {
+          type: 'upsert',
+          id: String(rec.id),
+          data: rec
+        });
+      }
+    }
+  }
+
+  const opsToRun = Array.from(combinedOpsMap.values());
+
+  if (!isCloudReady() || !navigator.onLine || opsToRun.length === 0) {
     return {
       syncedCount: 0,
+      failedCount: 0,
       syncedIds: [],
       deletedIds: [],
-      remainingCount: queue.length
+      remainingCount: getOfflineQueue().length,
+      lastError: ''
     };
   }
 
   let syncedCount = 0;
+  let failedCount = 0;
+  let lastError = '';
   const syncedIds = [];
   const deletedIds = [];
 
-  for (const item of [...queue]) {
+  for (const item of opsToRun) {
     try {
       if (item.type === 'delete') {
         await deleteDoc(doc(db, COLLECTION_NAME, item.id));
+        removeOfflineOperation(item.id);
         deletedIds.push(item.id);
+        syncedCount++;
       } else if (item.type === 'upsert' && item.data) {
         const cleanData = normalizeCloudRecord({
           ...item.data,
@@ -295,24 +331,35 @@ export async function flushOfflineQueue() {
           },
           { merge: true }
         );
+        removeOfflineOperation(cleanData.id);
         syncedIds.push(cleanData.id);
+        syncedCount++;
       }
-      removeOfflineOperation(item.id);
-      syncedCount++;
     } catch (error) {
-      console.warn(
-        'Gagal menyinkronkan item antrean:',
-        item.id,
-        formatFirebaseError(error)
-      );
+      failedCount++;
+      lastError = formatFirebaseError(error);
+      if (item.type === 'upsert' && item.data) {
+        enqueueOfflineOperation({
+          type: 'upsert',
+          id: item.id,
+          data: item.data
+        });
+      } else if (item.type === 'delete') {
+        enqueueOfflineOperation({
+          type: 'delete',
+          id: item.id
+        });
+      }
     }
   }
 
   return {
     syncedCount,
+    failedCount,
     syncedIds,
     deletedIds,
-    remainingCount: getOfflineQueue().length
+    remainingCount: getOfflineQueue().length,
+    lastError
   };
 }
 

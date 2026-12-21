@@ -1,4 +1,4 @@
-const CACHE_NAME = 'posyandu-lansia-2027-v5';
+const CACHE_NAME = 'posyandu-lansia-2027-v6';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',

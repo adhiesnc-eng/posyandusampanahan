@@ -62,7 +62,10 @@ function mergeRemoteWithOfflineQueue(remoteItems) {
       const localUpdatedAt = Number(localExisting?.updatedAt || 0);
       const remoteUpdatedAt = Number(remote.updatedAt || 0);
 
-      if (localExisting?.syncStatus === 'pending' && localUpdatedAt >= remoteUpdatedAt) {
+      if (
+        localExisting?.syncStatus === 'pending' &&
+        localUpdatedAt >= remoteUpdatedAt
+      ) {
         mergedMap.set(remote.id, { ...localExisting, syncStatus: 'pending' });
       } else {
         mergedMap.set(remote.id, { ...remote, syncStatus: 'synced' });
@@ -80,6 +83,10 @@ function mergeRemoteWithOfflineQueue(remoteItems) {
   return Array.from(mergedMap.values()).sort(
     (a, b) => Number(a.createdAt || 0) - Number(b.createdAt || 0)
   );
+}
+
+function getPendingRecordsFromState() {
+  return records.filter((r) => r.syncStatus === 'pending');
 }
 
 function getPendingTotalCount() {
@@ -119,28 +126,40 @@ function updateConnectionStatus() {
 
 async function runSyncQueue(showFeedback = false) {
   if (isFlushing) return;
+
   if (!navigator.onLine) {
+    updateConnectionStatus();
     if (showFeedback) {
-      showToast('HP masih offline. Data aman tersimpan lokal.');
-    }
-    return;
-  }
-  if (!isCloudReady()) {
-    if (showFeedback) {
-      showToast('Isi firebaseConfig di firebase-config.js untuk sinkronisasi cloud.');
+      showToast('Perangkat masih offline. Data tetap aman tersimpan lokal.');
     }
     return;
   }
 
+  if (!isCloudReady()) {
+    const retryInit = initFirebaseClient();
+    if (!retryInit.ready) {
+      updateConnectionStatus();
+      if (showFeedback) {
+        showToast(retryInit.message || 'Konfigurasi Firebase belum aktif.');
+      }
+      return;
+    }
+  }
+
   isFlushing = true;
+  const btnSync = el('btnSyncNow');
+  if (btnSync) btnSync.disabled = true;
+
   try {
-    const result = await flushOfflineQueue();
+    const statePending = getPendingRecordsFromState();
+    const result = await flushOfflineQueue(statePending);
 
     if (result.syncedIds.length > 0) {
       records = records.map((r) =>
         result.syncedIds.includes(r.id) ? { ...r, syncStatus: 'synced' } : r
       );
     }
+
     if (result.deletedIds.length > 0) {
       records = records.filter((r) => !result.deletedIds.includes(r.id));
     }
@@ -149,17 +168,27 @@ async function runSyncQueue(showFeedback = false) {
     renderTable();
     updateConnectionStatus();
 
-    if (result.syncedCount > 0) {
-      showToast(`${result.syncedCount} data berhasil disinkronkan ke Firebase.`);
-    } else if (showFeedback && result.remainingCount === 0) {
-      showToast('Semua data sudah tersinkronisasi dengan Firebase.');
+    if (result.failedCount > 0) {
+      showToast(
+        `${result.syncedCount} terkirim, ${result.failedCount} gagal: ${result.lastError}`
+      );
+    } else if (result.syncedCount > 0) {
+      showToast(
+        `${result.syncedCount} data berhasil disinkronkan ke Firestore.`
+      );
+    } else if (showFeedback) {
+      if (getPendingTotalCount() === 0) {
+        showToast('Semua data sudah tersinkronisasi (Tersimpan di cloud).');
+      } else {
+        showToast('Belum ada data yang berhasil dikirim. Periksa koneksi & Rules.');
+      }
     }
   } catch (err) {
-    if (showFeedback) {
-      showToast(formatFirebaseError(err));
-    }
+    updateConnectionStatus();
+    showToast(`Gagal sinkronisasi: ${formatFirebaseError(err)}`);
   } finally {
     isFlushing = false;
+    if (btnSync) btnSync.disabled = false;
   }
 }
 
@@ -699,7 +728,7 @@ function showToast(msg) {
   t.textContent = msg;
   t.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('show'), 3200);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 3600);
 }
 
 function registerServiceWorker() {

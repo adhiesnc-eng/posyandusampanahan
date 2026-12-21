@@ -928,7 +928,7 @@ function evalAsamUrat(val, jk) {
 }
 
 // =========================================================================
-// RENDER REKAP PER RT, DASHBOARD RINGKASAN & TABEL 13 KOLOM
+// RENDER REKAP PER RT, DASHBOARD RINGKASAN & TABEL DATA
 // =========================================================================
 function getEffectiveDesaFilter() {
   if (currentRole === 'kader' && assignedDesa) {
@@ -1127,7 +1127,7 @@ function renderTable(forceFullNik = false) {
   if (filtered.length === 0) {
     tbody.innerHTML = `
       <tr>
-        <td colspan="14" style="padding:24px; color:#64748b;">
+        <td colspan="15" style="padding:24px; color:#64748b;">
           Belum ada data yang sesuai. Silakan tambahkan data baru atau reset filter.
         </td>
       </tr>
@@ -1149,37 +1149,38 @@ function renderTable(forceFullNik = false) {
 
       const nikDisplay = formatNikForDisplay(r.nik, forceFullNik);
       const nikFull = escapeHtml(r.nik || '-');
-      const rtNorm = normalizeRt(r.rt);
-      const metaParts = [r.desa || '-', rtNorm].filter(Boolean);
+      const rtNorm = normalizeRt(r.rt) || '-';
+      const subInfoParts = [r.desa || '-'];
       if (r.tanggalKegiatan) {
-        metaParts.push(formatTanggalIndo(r.tanggalKegiatan));
+        subInfoParts.push(formatTanggalIndo(r.tanggalKegiatan));
       }
 
       return `
         <tr>
-          <td>${idx + 1}</td>
-          <td class="text-left">
+          <td class="col-no">${idx + 1}</td>
+          <td class="col-nama text-left">
             <strong>${escapeHtml(r.nama)}</strong>
-            <div class="hint no-print">${escapeHtml(metaParts.join(' • '))}</div>
+            <div class="hint no-print">${escapeHtml(subInfoParts.join(' • '))}</div>
             ${syncHtml}
           </td>
-          <td>
+          <td class="col-nik">
             <span class="no-print">${escapeHtml(nikDisplay)}</span>
             <span class="print-only-nik" style="display:none;">${nikFull}</span>
           </td>
-          <td>
+          <td class="col-tgl">
             ${formatTanggalIndo(r.tglLahir)}<br>
             <small><strong>${escapeHtml(ageText)}</strong></small>
           </td>
-          <td><strong>${escapeHtml(r.jk)}</strong></td>
-          <td>${r.bb || '-'}</td>
-          <td>${r.tb || '-'}</td>
-          <td>${r.lp || '-'}</td>
-          <td>${escapeHtml(r.td || '-')}${renderPill(tdEv)}</td>
-          <td>${r.gula || '-'}${renderPill(gulaEv)}</td>
-          <td>${r.kolesterol || '-'}${renderPill(kolEv)}</td>
-          <td>${r.asamUrat || '-'}${renderPill(auEv)}</td>
-          <td>
+          <td class="col-jk"><strong>${escapeHtml(r.jk)}</strong></td>
+          <td class="col-rt"><strong>${escapeHtml(rtNorm)}</strong></td>
+          <td class="col-bb">${r.bb || '-'}</td>
+          <td class="col-tb">${r.tb || '-'}</td>
+          <td class="col-lp">${r.lp || '-'}</td>
+          <td class="col-td">${escapeHtml(r.td || '-')}${renderPill(tdEv)}</td>
+          <td class="col-gula">${r.gula || '-'}${renderPill(gulaEv)}</td>
+          <td class="col-kol">${r.kolesterol || '-'}${renderPill(kolEv)}</td>
+          <td class="col-au">${r.asamUrat || '-'}${renderPill(auEv)}</td>
+          <td class="col-bpjs">
             <span class="pill ${r.bpjs === 'Ya' ? 'pill-blue' : 'pill-gray'}">${escapeHtml(r.bpjs)}</span>
             <span style="display:none;">${escapeHtml(r.bpjs)}</span>
           </td>

@@ -386,10 +386,10 @@
         </form>
       </section>
 
-      <!-- Tabel Data 13 Kolom + Print View -->
+      <!-- Tabel Data + Kolom RT + Print View -->
       <section class="card">
         <div class="card-title no-print">
-          <span>Daftar Pemeriksaan Lansia (13 Kolom Resmi)</span>
+          <span>Daftar Pemeriksaan Lansia (Termasuk Kolom RT)</span>
           <div class="btn-group table-actions" style="margin-top:0;">
             <button type="button" class="btn btn-outline btn-sm" id="btnToggleNik" title="Samarkan atau tampilkan NIK di layar">
               🛡️ <span id="toggleNikText">Sensor NIK: Aktif</span>
@@ -490,30 +490,31 @@
           </table>
         </div>
 
-        <!-- Tabel Resmi 13 Kolom -->
+        <!-- Tabel Data + Kolom RT -->
         <div class="table-wrapper">
           <table class="data-table" id="dataTable">
             <thead>
               <tr>
-                <th style="width:36px;">NO</th>
-                <th style="min-width:140px;">Nama</th>
-                <th style="min-width:130px;">NIK KTP/KK</th>
-                <th style="min-width:110px;">Tanggal Lahir<br>Dan Umur</th>
-                <th style="width:58px;">Jenis<br>Kelamin<br>(L/P)</th>
-                <th style="width:52px;">BB</th>
-                <th style="width:52px;">TB</th>
-                <th style="width:52px;">LP</th>
-                <th style="width:82px;">Tekanan<br>Darah</th>
-                <th style="width:68px;">Gula<br>Darah</th>
-                <th style="width:74px;">Kolesterol</th>
-                <th style="width:64px;">Asam<br>Urat</th>
-                <th style="width:76px;">Mempunyai<br>BPJS<br>(Ya/Tdk)</th>
+                <th class="col-no" style="width:36px;">NO</th>
+                <th class="col-nama" style="min-width:140px;">Nama</th>
+                <th class="col-nik" style="min-width:130px;">NIK KTP/KK</th>
+                <th class="col-tgl" style="min-width:110px;">Tanggal Lahir<br>Dan Umur</th>
+                <th class="col-jk" style="width:58px;">Jenis<br>Kelamin<br>(L/P)</th>
+                <th class="col-rt" style="width:62px;">RT</th>
+                <th class="col-bb" style="width:50px;">BB</th>
+                <th class="col-tb" style="width:50px;">TB</th>
+                <th class="col-lp" style="width:50px;">LP</th>
+                <th class="col-td" style="width:78px;">Tekanan<br>Darah</th>
+                <th class="col-gula" style="width:64px;">Gula<br>Darah</th>
+                <th class="col-kol" style="width:70px;">Kolesterol</th>
+                <th class="col-au" style="width:62px;">Asam<br>Urat</th>
+                <th class="col-bpjs" style="width:74px;">Mempunyai<br>BPJS<br>(Ya/Tdk)</th>
                 <th class="col-action" style="width:112px;">Aksi</th>
               </tr>
             </thead>
             <tbody id="tableBody">
               <tr>
-                <td colspan="14" style="padding:24px; color:#64748b;">
+                <td colspan="15" style="padding:24px; color:#64748b;">
                   Belum ada data. Silakan isi form di atas untuk menambahkan data lansia.
                 </td>
               </tr>

@@ -670,7 +670,7 @@ table {
   width: 100%;
   border-collapse: collapse;
   font-size: 0.84rem;
-  min-width: 1120px;
+  min-width: 1160px;
   background: #fff;
 }
 
@@ -878,9 +878,11 @@ tbody tr:hover {
   }
 
   table.data-table {
-    min-width: 100% !important;
+    min-width: 0 !important;
     width: 100% !important;
-    font-size: 8.5pt;
+    table-layout: fixed !important;
+    font-size: 7.5pt !important;
+    word-wrap: break-word;
     border: 1px solid #000;
   }
 
@@ -888,17 +890,34 @@ tbody tr:hover {
     background: #e5e7eb !important;
     color: #000 !important;
     border: 1px solid #000 !important;
-    padding: 5px 4px !important;
+    padding: 4px 2.5px !important;
+    line-height: 1.2;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
 
   table.data-table tbody td {
     border: 1px solid #000 !important;
-    padding: 5px 4px !important;
+    padding: 4px 2.5px !important;
+    line-height: 1.2;
     color: #000 !important;
     background: #fff !important;
   }
+
+  table.data-table .col-no { width: 3.2% !important; }
+  table.data-table .col-nama { width: 15.5% !important; }
+  table.data-table .col-nik { width: 12.5% !important; }
+  table.data-table .col-tgl { width: 10.5% !important; }
+  table.data-table .col-jk { width: 4.8% !important; }
+  table.data-table .col-rt { width: 6.2% !important; }
+  table.data-table .col-bb { width: 4.3% !important; }
+  table.data-table .col-tb { width: 4.3% !important; }
+  table.data-table .col-lp { width: 4.3% !important; }
+  table.data-table .col-td { width: 7.5% !important; }
+  table.data-table .col-gula { width: 6.2% !important; }
+  table.data-table .col-kol { width: 6.8% !important; }
+  table.data-table .col-au { width: 6.0% !important; }
+  table.data-table .col-bpjs { width: 7.6% !important; }
 
   .pill {
     display: none !important;

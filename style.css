@@ -55,7 +55,7 @@ body {
 
 .lock-card {
   width: 100%;
-  max-width: 420px;
+  max-width: 430px;
   background: var(--surface);
   border-radius: 16px;
   padding: 24px;
@@ -84,6 +84,19 @@ body {
   font-size: 0.85rem;
   color: var(--text-muted);
   margin: 6px 0 18px;
+}
+
+/* Badge Peran di Header */
+.role-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  background: #f0fdfa;
+  color: #115e59;
+  border: 1px solid #99f6e4;
 }
 
 /* Modal Ganti Sandi & Popup Konfirmasi Hapus */
@@ -414,7 +427,8 @@ input:focus, select:focus, textarea:focus {
   box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.15);
 }
 
-input[readonly] {
+input[readonly],
+select:disabled {
   background: #f1f5f9;
   color: #475569;
   cursor: not-allowed;

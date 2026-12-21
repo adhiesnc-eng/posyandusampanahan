@@ -112,7 +112,7 @@ body {
   border: 1px solid #cbd5e1;
 }
 
-/* Modal Ganti Sandi & Popup Konfirmasi Hapus */
+/* Modal Ganti Sandi & Popup Hapus */
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -549,15 +549,15 @@ select:disabled {
 /* Filter Toolbar */
 .toolbar {
   display: grid;
-  grid-template-columns: 2fr repeat(3, 1fr) auto;
+  grid-template-columns: 2fr repeat(4, 1fr) auto;
   gap: 10px;
   margin-bottom: 14px;
   align-items: end;
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1080px) {
   .toolbar {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, 1fr);
   }
 }
 

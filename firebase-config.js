@@ -13,13 +13,14 @@ import {
   serverTimestamp
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
+// Konfigurasi Project Firebase (posyandu-9e97c)
 export const firebaseConfig = {
-  apiKey: 'GANTI_DENGAN_API_KEY_ANDA',
-  authDomain: 'GANTI_DENGAN_PROJECT_ID.firebaseapp.com',
-  projectId: 'GANTI_DENGAN_PROJECT_ID',
-  storageBucket: 'GANTI_DENGAN_PROJECT_ID.appspot.com',
-  messagingSenderId: 'GANTI_DENGAN_SENDER_ID',
-  appId: 'GANTI_DENGAN_APP_ID'
+  apiKey: 'AIzaSyA9FhhE055cpVLt_hlPjSo3zk_pKlYR_Js',
+  authDomain: 'posyandu-9e97c.firebaseapp.com',
+  projectId: 'posyandu-9e97c',
+  storageBucket: 'posyandu-9e97c.firebasestorage.app',
+  messagingSenderId: '494377789976',
+  appId: '1:494377789976:web:556f1f859531785a36316d'
 };
 
 export const COLLECTION_NAME = 'posyandu_lansia_2027';
@@ -81,7 +82,11 @@ export function formatFirebaseError(error) {
   if (code === 'permission-denied') {
     return 'Akses ditolak oleh Firestore Rules. Periksa aturan di Firebase Console.';
   }
-  if (code === 'unavailable' || code === 'failed-precondition' || code === 'deadline-exceeded') {
+  if (
+    code === 'unavailable' ||
+    code === 'failed-precondition' ||
+    code === 'deadline-exceeded'
+  ) {
     return 'Koneksi ke server Firestore belum tersedia. Data aman di antrean lokal.';
   }
   if (code === 'invalid-argument') {
@@ -295,7 +300,11 @@ export async function flushOfflineQueue() {
       removeOfflineOperation(item.id);
       syncedCount++;
     } catch (error) {
-      console.warn('Gagal menyinkronkan item antrean:', item.id, formatFirebaseError(error));
+      console.warn(
+        'Gagal menyinkronkan item antrean:',
+        item.id,
+        formatFirebaseError(error)
+      );
     }
   }
 

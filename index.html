@@ -11,316 +11,411 @@
 </head>
 <body>
 
-  <!-- Header Utama -->
-  <header class="app-header">
-    <div class="header-inner">
-      <div class="brand">
-        <h1>FORMAT POSYANDU LANSIA 2027</h1>
-        <p>UPTD Puskesmas Sampanahan • PWA Offline-First &amp; Firebase</p>
-      </div>
-      <div class="header-actions">
-        <div id="connectionStatus" class="status-badge online">
-          <span class="status-dot"></span>
-          <span id="connectionText">Online (Tersinkronisasi)</span>
+  <!-- Layar Kunci Sandi (PIN / Sandi Akses) -->
+  <div id="lockScreen" class="lock-screen" role="dialog" aria-modal="true" aria-labelledby="lockTitle">
+    <div class="lock-card">
+      <div class="lock-badge">🔒 KEAMANAN DATA WARGA</div>
+      <h2 id="lockTitle">FORMAT POSYANDU LANSIA 2027</h2>
+      <p class="lock-sub">UPTD Puskesmas Sampanahan • Masukkan sandi akses untuk membuka data &amp; NIK lansia</p>
+
+      <form id="unlockForm" autocomplete="off">
+        <div class="form-group">
+          <label for="unlockPassword">Sandi Akses / PIN</label>
+          <div class="password-box">
+            <input
+              type="password"
+              id="unlockPassword"
+              placeholder="Masukkan sandi (default: 2027)"
+              required
+            />
+            <button
+              type="button"
+              class="btn-eye"
+              data-target="unlockPassword"
+              aria-label="Tampilkan atau sembunyikan sandi"
+              title="Tampilkan / Sembunyikan Sandi"
+            >
+              👁️
+            </button>
+          </div>
+          <span class="hint">Sandi awal default: <strong>2027</strong> (dapat diganti di dalam aplikasi)</span>
         </div>
-        <button id="btnSyncNow" class="btn btn-secondary btn-sm" type="button" title="Sinkronkan data offline ke Firebase">
-          🔄 Sinkronkan (<span id="pendingCount">0</span>)
+
+        <p id="lockError" class="error-text" role="alert"></p>
+
+        <button type="submit" class="btn btn-primary btn-block" style="margin-top:14px;">
+          🔓 Buka Aplikasi
         </button>
-        <button id="btnInstallPwa" class="btn btn-warning btn-sm" type="button" style="display:none;">
-          📲 Install App
-        </button>
-      </div>
+      </form>
     </div>
-  </header>
+  </div>
 
-  <main class="container">
-
-    <!-- Identitas Sesi Posyandu (Header Resmi) -->
-    <section class="card no-print">
-      <div class="card-title">
-        <span>Identitas Kegiatan Posyandu</span>
-        <span class="hint">Otomatis muncul di kop cetak PDF/A4 Landscape</span>
+  <!-- Modal Ganti Sandi -->
+  <div id="changePassModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="changePassTitle" style="display:none;">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="changePassTitle">🔑 Ganti Sandi Akses</h3>
+        <button type="button" class="btn btn-secondary btn-sm" id="btnClosePassModal" aria-label="Tutup modal">✕</button>
       </div>
-      <div class="meta-grid">
+      <form id="changePassForm" autocomplete="off">
+        <div class="form-group" style="margin-bottom:10px;">
+          <label for="oldPassword">Sandi Lama *</label>
+          <div class="password-box">
+            <input type="password" id="oldPassword" required placeholder="Masukkan sandi saat ini" />
+            <button type="button" class="btn-eye" data-target="oldPassword" title="Tampilkan / Sembunyikan Sandi">👁️</button>
+          </div>
+        </div>
+
+        <div class="form-group" style="margin-bottom:10px;">
+          <label for="newPassword">Sandi Baru (min. 4 karakter) *</label>
+          <div class="password-box">
+            <input type="password" id="newPassword" minlength="4" required placeholder="Masukkan sandi baru" />
+            <button type="button" class="btn-eye" data-target="newPassword" title="Tampilkan / Sembunyikan Sandi">👁️</button>
+          </div>
+        </div>
+
         <div class="form-group">
-          <label for="metaPuskesmas">Puskesmas</label>
-          <input type="text" id="metaPuskesmas" value="UPTD Puskesmas Sampanahan" />
-        </div>
-        <div class="form-group">
-          <label for="metaDesa">Desa (Dari desa.json)</label>
-          <select id="metaDesa">
-            <option value="">-- Memuat daftar desa... --</option>
-          </select>
-        </div>
-        <div class="form-group">
-          <label for="metaTanggal">Hari / Tanggal Kegiatan</label>
-          <input type="date" id="metaTanggal" />
-        </div>
-      </div>
-    </section>
-
-    <!-- Dashboard Ringkasan -->
-    <section class="card card-dashboard">
-      <div class="card-title">
-        <span>Ringkasan &amp; Deteksi Dini Risiko</span>
-        <span class="hint" id="dashboardScope">Menampilkan semua data</span>
-      </div>
-      <div class="stats-grid">
-        <div class="stat-box">
-          <span class="label">Total Lansia</span>
-          <span class="value" id="statTotal">0</span>
-          <span class="sub" id="statGender">L: 0 | P: 0</span>
-        </div>
-        <div class="stat-box success">
-          <span class="label">Peserta BPJS</span>
-          <span class="value" id="statBpjsYa">0</span>
-          <span class="sub" id="statBpjsTdk">Non-BPJS: 0</span>
-        </div>
-        <div class="stat-box danger">
-          <span class="label">Risiko Hipertensi</span>
-          <span class="value" id="statHipertensi">0</span>
-          <span class="sub">&ge; 140/90 mmHg</span>
-        </div>
-        <div class="stat-box warning">
-          <span class="label">Gula Darah Tinggi</span>
-          <span class="value" id="statGula">0</span>
-          <span class="sub">&ge; 200 mg/dL</span>
-        </div>
-        <div class="stat-box warning">
-          <span class="label">Kolesterol Tinggi</span>
-          <span class="value" id="statKolesterol">0</span>
-          <span class="sub">&ge; 200 mg/dL</span>
-        </div>
-        <div class="stat-box danger">
-          <span class="label">Asam Urat Tinggi</span>
-          <span class="value" id="statAsamUrat">0</span>
-          <span class="sub">L &gt; 7.0 | P &gt; 6.0</span>
-        </div>
-      </div>
-    </section>
-
-    <!-- Form Input Data Lansia (13 Kolom Resmi) -->
-    <section class="card card-form">
-      <div class="card-title">
-        <span id="formHeading">Input Data Pemeriksaan Lansia</span>
-        <span class="hint">Isi NIK 16 digit untuk deteksi otomatis Tanggal Lahir, Umur &amp; Jenis Kelamin</span>
-      </div>
-      <form id="lansiaForm" autocomplete="off">
-        <input type="hidden" id="editId" value="" />
-        <div class="form-grid">
-          <div class="form-group span-2">
-            <label for="inputNama">Nama Lengkap *</label>
-            <input type="text" id="inputNama" placeholder="Contoh: H. Ahmad Suryani" required />
+          <label for="confirmPassword">Konfirmasi Sandi Baru *</label>
+          <div class="password-box">
+            <input type="password" id="confirmPassword" minlength="4" required placeholder="Ulangi sandi baru" />
+            <button type="button" class="btn-eye" data-target="confirmPassword" title="Tampilkan / Sembunyikan Sandi">👁️</button>
           </div>
+        </div>
 
-          <div class="form-group span-2">
-            <label for="inputNik">NIK KTP/KK (16 Digit)</label>
-            <input type="text" id="inputNik" maxlength="16" inputmode="numeric" placeholder="630218..." />
-            <span class="hint" id="nikHint">Otomatis hitung tgl lahir &amp; L/P jika 16 digit valid</span>
+        <p id="changePassError" class="error-text" role="alert"></p>
+
+        <div class="btn-group">
+          <button type="submit" class="btn btn-primary">💾 Simpan Sandi Baru</button>
+          <button type="button" class="btn btn-secondary" id="btnCancelPassModal">Batal</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Pembungkus Konten Utama (Disembunyikan saat terkunci) -->
+  <div id="appContent" class="app-locked" aria-hidden="true">
+
+    <!-- Header Utama -->
+    <header class="app-header">
+      <div class="header-inner">
+        <div class="brand">
+          <h1>FORMAT POSYANDU LANSIA 2027</h1>
+          <p>UPTD Puskesmas Sampanahan • PWA Offline-First &amp; Firebase</p>
+        </div>
+        <div class="header-actions">
+          <div id="connectionStatus" class="status-badge online">
+            <span class="status-dot"></span>
+            <span id="connectionText">Online (Tersinkronisasi)</span>
           </div>
+          <button id="btnSyncNow" class="btn btn-secondary btn-sm" type="button" title="Sinkronkan data offline ke Firebase">
+            🔄 Sinkronkan (<span id="pendingCount">0</span>)
+          </button>
+          <button id="btnChangePass" class="btn btn-secondary btn-sm" type="button" title="Ganti sandi keamanan">
+            🔑 Ganti Sandi
+          </button>
+          <button id="btnLockApp" class="btn btn-danger btn-sm" type="button" title="Kunci aplikasi sekarang">
+            🔒 Kunci
+          </button>
+          <button id="btnInstallPwa" class="btn btn-warning btn-sm" type="button" style="display:none;">
+            📲 Install App
+          </button>
+        </div>
+      </div>
+    </header>
 
+    <main class="container">
+
+      <!-- Identitas Sesi Posyandu (Header Resmi) -->
+      <section class="card no-print">
+        <div class="card-title">
+          <span>Identitas Kegiatan Posyandu</span>
+          <span class="hint">Otomatis muncul di kop cetak PDF/A4 Landscape</span>
+        </div>
+        <div class="meta-grid">
           <div class="form-group">
-            <label for="inputTglLahir">Tanggal Lahir *</label>
-            <input type="date" id="inputTglLahir" required />
+            <label for="metaPuskesmas">Puskesmas</label>
+            <input type="text" id="metaPuskesmas" value="UPTD Puskesmas Sampanahan" />
           </div>
-
           <div class="form-group">
-            <label for="inputUmur">Umur (Otomatis)</label>
-            <input type="text" id="inputUmur" readonly placeholder="0 Thn" />
-          </div>
-
-          <div class="form-group">
-            <label for="inputJk">Jenis Kelamin (L/P) *</label>
-            <select id="inputJk" required>
-              <option value="L">L (Laki-laki)</option>
-              <option value="P">P (Perempuan)</option>
+            <label for="metaDesa">Desa (Dari desa.json)</label>
+            <select id="metaDesa">
+              <option value="">-- Memuat daftar desa... --</option>
             </select>
           </div>
-
           <div class="form-group">
-            <label for="inputDesa">Desa *</label>
-            <select id="inputDesa" required>
-              <option value="">-- Pilih Desa --</option>
+            <label for="metaTanggal">Hari / Tanggal Kegiatan</label>
+            <input type="date" id="metaTanggal" />
+          </div>
+        </div>
+      </section>
+
+      <!-- Dashboard Ringkasan -->
+      <section class="card card-dashboard">
+        <div class="card-title">
+          <span>Ringkasan &amp; Deteksi Dini Risiko</span>
+          <span class="hint" id="dashboardScope">Menampilkan semua data</span>
+        </div>
+        <div class="stats-grid">
+          <div class="stat-box">
+            <span class="label">Total Lansia</span>
+            <span class="value" id="statTotal">0</span>
+            <span class="sub" id="statGender">L: 0 | P: 0</span>
+          </div>
+          <div class="stat-box success">
+            <span class="label">Peserta BPJS</span>
+            <span class="value" id="statBpjsYa">0</span>
+            <span class="sub" id="statBpjsTdk">Non-BPJS: 0</span>
+          </div>
+          <div class="stat-box danger">
+            <span class="label">Risiko Hipertensi</span>
+            <span class="value" id="statHipertensi">0</span>
+            <span class="sub">&ge; 140/90 mmHg</span>
+          </div>
+          <div class="stat-box warning">
+            <span class="label">Gula Darah Tinggi</span>
+            <span class="value" id="statGula">0</span>
+            <span class="sub">&ge; 200 mg/dL</span>
+          </div>
+          <div class="stat-box warning">
+            <span class="label">Kolesterol Tinggi</span>
+            <span class="value" id="statKolesterol">0</span>
+            <span class="sub">&ge; 200 mg/dL</span>
+          </div>
+          <div class="stat-box danger">
+            <span class="label">Asam Urat Tinggi</span>
+            <span class="value" id="statAsamUrat">0</span>
+            <span class="sub">L &gt; 7.0 | P &gt; 6.0</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Form Input Data Lansia (13 Kolom Resmi) -->
+      <section class="card card-form">
+        <div class="card-title">
+          <span id="formHeading">Input Data Pemeriksaan Lansia</span>
+          <span class="hint">Isi NIK 16 digit untuk deteksi otomatis Tanggal Lahir, Umur &amp; Jenis Kelamin</span>
+        </div>
+        <form id="lansiaForm" autocomplete="off">
+          <input type="hidden" id="editId" value="" />
+          <div class="form-grid">
+            <div class="form-group span-2">
+              <label for="inputNama">Nama Lengkap *</label>
+              <input type="text" id="inputNama" placeholder="Contoh: H. Ahmad Suryani" required />
+            </div>
+
+            <div class="form-group span-2">
+              <label for="inputNik">NIK KTP/KK (16 Digit)</label>
+              <input type="text" id="inputNik" maxlength="16" inputmode="numeric" placeholder="630218..." />
+              <span class="hint" id="nikHint">Otomatis hitung tgl lahir &amp; L/P jika 16 digit valid</span>
+            </div>
+
+            <div class="form-group">
+              <label for="inputTglLahir">Tanggal Lahir *</label>
+              <input type="date" id="inputTglLahir" required />
+            </div>
+
+            <div class="form-group">
+              <label for="inputUmur">Umur (Otomatis)</label>
+              <input type="text" id="inputUmur" readonly placeholder="0 Thn" />
+            </div>
+
+            <div class="form-group">
+              <label for="inputJk">Jenis Kelamin (L/P) *</label>
+              <select id="inputJk" required>
+                <option value="L">L (Laki-laki)</option>
+                <option value="P">P (Perempuan)</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label for="inputDesa">Desa *</label>
+              <select id="inputDesa" required>
+                <option value="">-- Pilih Desa --</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label for="inputBb">BB (kg)</label>
+              <input type="number" id="inputBb" step="0.1" placeholder="Contoh: 58.5" />
+            </div>
+
+            <div class="form-group">
+              <label for="inputTb">TB (cm)</label>
+              <input type="number" id="inputTb" step="0.1" placeholder="Contoh: 160" />
+            </div>
+
+            <div class="form-group">
+              <label for="inputLp">LP (cm)</label>
+              <input type="number" id="inputLp" step="0.1" placeholder="Lingkar Perut" />
+            </div>
+
+            <div class="form-group">
+              <label for="inputTd">Tekanan Darah (mmHg)</label>
+              <input type="text" id="inputTd" placeholder="Contoh: 120/80" />
+            </div>
+
+            <div class="form-group">
+              <label for="inputGula">Gula Darah (mg/dL)</label>
+              <input type="number" id="inputGula" step="1" placeholder="Contoh: 110" />
+            </div>
+
+            <div class="form-group">
+              <label for="inputKolesterol">Kolesterol (mg/dL)</label>
+              <input type="number" id="inputKolesterol" step="1" placeholder="Contoh: 185" />
+            </div>
+
+            <div class="form-group">
+              <label for="inputAsamUrat">Asam Urat (mg/dL)</label>
+              <input type="number" id="inputAsamUrat" step="0.1" placeholder="Contoh: 5.5" />
+            </div>
+
+            <div class="form-group">
+              <label for="inputBpjs">Mempunyai BPJS (Ya/Tdk) *</label>
+              <select id="inputBpjs" required>
+                <option value="Ya">Ya</option>
+                <option value="Tdk">Tdk</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="btn-group">
+            <button type="submit" class="btn btn-primary" id="btnSubmit">
+              💾 Simpan Data Lansia
+            </button>
+            <button type="button" class="btn btn-secondary" id="btnReset">
+              ↺ Reset Form
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <!-- Tabel Data 13 Kolom + Print View -->
+      <section class="card">
+        <div class="card-title no-print">
+          <span>Daftar Pemeriksaan Lansia (13 Kolom Resmi)</span>
+          <div class="btn-group" style="margin-top:0;">
+            <button type="button" class="btn btn-outline btn-sm" id="btnToggleNik" title="Samarkan atau tampilkan NIK di layar">
+              🛡️ <span id="toggleNikText">Sensor NIK: Aktif</span>
+            </button>
+            <button type="button" class="btn btn-success btn-sm" id="btnExportExcel">
+              📊 Export Excel
+            </button>
+            <button type="button" class="btn btn-outline btn-sm" id="btnPrint">
+              🖨️ Cetak / PDF (A4 Landscape)
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnBackupJson">
+              ⬇️ Backup JSON
+            </button>
+            <label class="btn btn-secondary btn-sm" style="cursor:pointer; margin:0;">
+              ⬆️ Restore JSON
+              <input type="file" id="inputRestoreJson" accept=".json" style="display:none;" />
+            </label>
+          </div>
+        </div>
+
+        <!-- Filter & Pencarian -->
+        <div class="toolbar no-print">
+          <div class="form-group">
+            <label for="searchInput">Cari Nama / NIK</label>
+            <input type="text" id="searchInput" placeholder="Ketik nama atau NIK..." />
+          </div>
+          <div class="form-group">
+            <label for="filterDesa">Filter Desa</label>
+            <select id="filterDesa">
+              <option value="">Semua Desa</option>
             </select>
           </div>
-
           <div class="form-group">
-            <label for="inputBb">BB (kg)</label>
-            <input type="number" id="inputBb" step="0.1" placeholder="Contoh: 58.5" />
+            <label for="filterJk">Jenis Kelamin</label>
+            <select id="filterJk">
+              <option value="">Semua (L/P)</option>
+              <option value="L">Laki-laki (L)</option>
+              <option value="P">Perempuan (P)</option>
+            </select>
           </div>
-
           <div class="form-group">
-            <label for="inputTb">TB (cm)</label>
-            <input type="number" id="inputTb" step="0.1" placeholder="Contoh: 160" />
-          </div>
-
-          <div class="form-group">
-            <label for="inputLp">LP (cm)</label>
-            <input type="number" id="inputLp" step="0.1" placeholder="Lingkar Perut" />
-          </div>
-
-          <div class="form-group">
-            <label for="inputTd">Tekanan Darah (mmHg)</label>
-            <input type="text" id="inputTd" placeholder="Contoh: 120/80" />
-          </div>
-
-          <div class="form-group">
-            <label for="inputGula">Gula Darah (mg/dL)</label>
-            <input type="number" id="inputGula" step="1" placeholder="Contoh: 110" />
-          </div>
-
-          <div class="form-group">
-            <label for="inputKolesterol">Kolesterol (mg/dL)</label>
-            <input type="number" id="inputKolesterol" step="1" placeholder="Contoh: 185" />
-          </div>
-
-          <div class="form-group">
-            <label for="inputAsamUrat">Asam Urat (mg/dL)</label>
-            <input type="number" id="inputAsamUrat" step="0.1" placeholder="Contoh: 5.5" />
-          </div>
-
-          <div class="form-group">
-            <label for="inputBpjs">Mempunyai BPJS (Ya/Tdk) *</label>
-            <select id="inputBpjs" required>
+            <label for="filterBpjs">Status BPJS</label>
+            <select id="filterBpjs">
+              <option value="">Semua</option>
               <option value="Ya">Ya</option>
               <option value="Tdk">Tdk</option>
             </select>
           </div>
-        </div>
-
-        <div class="btn-group">
-          <button type="submit" class="btn btn-primary" id="btnSubmit">
-            💾 Simpan Data Lansia
-          </button>
-          <button type="button" class="btn btn-secondary" id="btnReset">
-            ↺ Reset Form
+          <button type="button" class="btn btn-secondary btn-sm" id="btnClearFilter">
+            Reset Filter
           </button>
         </div>
-      </form>
-    </section>
 
-    <!-- Tabel Data 13 Kolom + Print View -->
-    <section class="card">
-      <div class="card-title no-print">
-        <span>Daftar Pemeriksaan Lansia (13 Kolom Resmi)</span>
-        <div class="btn-group" style="margin-top:0;">
-          <button type="button" class="btn btn-success btn-sm" id="btnExportExcel">
-            📊 Export Excel
-          </button>
-          <button type="button" class="btn btn-outline btn-sm" id="btnPrint">
-            🖨️ Cetak / PDF (A4 Landscape)
-          </button>
-          <button type="button" class="btn btn-secondary btn-sm" id="btnBackupJson">
-            ⬇️ Backup JSON
-          </button>
-          <label class="btn btn-secondary btn-sm" style="cursor:pointer; margin:0;">
-            ⬆️ Restore JSON
-            <input type="file" id="inputRestoreJson" accept=".json" style="display:none;" />
-          </label>
-        </div>
-      </div>
-
-      <!-- Filter & Pencarian -->
-      <div class="toolbar no-print">
-        <div class="form-group">
-          <label for="searchInput">Cari Nama / NIK</label>
-          <input type="text" id="searchInput" placeholder="Ketik nama atau NIK..." />
-        </div>
-        <div class="form-group">
-          <label for="filterDesa">Filter Desa</label>
-          <select id="filterDesa">
-            <option value="">Semua Desa</option>
-          </select>
-        </div>
-        <div class="form-group">
-          <label for="filterJk">Jenis Kelamin</label>
-          <select id="filterJk">
-            <option value="">Semua (L/P)</option>
-            <option value="L">Laki-laki (L)</option>
-            <option value="P">Perempuan (P)</option>
-          </select>
-        </div>
-        <div class="form-group">
-          <label for="filterBpjs">Status BPJS</label>
-          <select id="filterBpjs">
-            <option value="">Semua</option>
-            <option value="Ya">Ya</option>
-            <option value="Tdk">Tdk</option>
-          </select>
-        </div>
-        <button type="button" class="btn btn-secondary btn-sm" id="btnClearFilter">
-          Reset Filter
-        </button>
-      </div>
-
-      <!-- Kop Khusus Cetak (A4 Landscape) -->
-      <div class="print-header">
-        <h2>FORMAT POSYANDU LANSIA 2027</h2>
-        <table class="print-meta">
-          <tr>
-            <td style="width:120px;"><strong>Puskesmas</strong></td>
-            <td>: <span id="printPuskesmas">UPTD Puskesmas Sampanahan</span></td>
-          </tr>
-          <tr>
-            <td><strong>Desa</strong></td>
-            <td>: <span id="printDesa">-</span></td>
-          </tr>
-          <tr>
-            <td><strong>Hari/Tanggal</strong></td>
-            <td>: <span id="printTanggal">-</span></td>
-          </tr>
-        </table>
-      </div>
-
-      <!-- Tabel Resmi 13 Kolom -->
-      <div class="table-wrapper">
-        <table class="data-table" id="dataTable">
-          <thead>
+        <!-- Kop Khusus Cetak (A4 Landscape) -->
+        <div class="print-header">
+          <h2>FORMAT POSYANDU LANSIA 2027</h2>
+          <table class="print-meta">
             <tr>
-              <th style="width:36px;">NO</th>
-              <th style="min-width:140px;">Nama</th>
-              <th style="min-width:125px;">NIK KTP/KK</th>
-              <th style="min-width:110px;">Tanggal Lahir<br>Dan Umur</th>
-              <th style="width:58px;">Jenis<br>Kelamin<br>(L/P)</th>
-              <th style="width:52px;">BB</th>
-              <th style="width:52px;">TB</th>
-              <th style="width:52px;">LP</th>
-              <th style="width:82px;">Tekanan<br>Darah</th>
-              <th style="width:68px;">Gula<br>Darah</th>
-              <th style="width:74px;">Kolesterol</th>
-              <th style="width:64px;">Asam<br>Urat</th>
-              <th style="width:76px;">Mempunyai<br>BPJS<br>(Ya/Tdk)</th>
-              <th class="col-action" style="width:105px;">Aksi</th>
+              <td style="width:120px;"><strong>Puskesmas</strong></td>
+              <td>: <span id="printPuskesmas">UPTD Puskesmas Sampanahan</span></td>
             </tr>
-          </thead>
-          <tbody id="tableBody">
             <tr>
-              <td colspan="14" style="padding:24px; color:#64748b;">
-                Belum ada data. Silakan isi form di atas untuk menambahkan data lansia.
-              </td>
+              <td><strong>Desa</strong></td>
+              <td>: <span id="printDesa">-</span></td>
             </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <!-- Area Tanda Tangan Khusus Cetak -->
-      <div class="print-signatures">
-        <div class="sig-box">
-          <div>Mengetahui,</div>
-          <div>Kader Posyandu Lansia</div>
-          <div class="sig-space"></div>
-          <div>( ________________________ )</div>
+            <tr>
+              <td><strong>Hari/Tanggal</strong></td>
+              <td>: <span id="printTanggal">-</span></td>
+            </tr>
+          </table>
         </div>
-        <div class="sig-box">
-          <div>Sampanahan, <span id="printSigDate">.................</span></div>
-          <div>Petugas Puskesmas Sampanahan</div>
-          <div class="sig-space"></div>
-          <div>( ________________________ )</div>
-        </div>
-      </div>
-    </section>
 
-  </main>
+        <!-- Tabel Resmi 13 Kolom -->
+        <div class="table-wrapper">
+          <table class="data-table" id="dataTable">
+            <thead>
+              <tr>
+                <th style="width:36px;">NO</th>
+                <th style="min-width:140px;">Nama</th>
+                <th style="min-width:130px;">NIK KTP/KK</th>
+                <th style="min-width:110px;">Tanggal Lahir<br>Dan Umur</th>
+                <th style="width:58px;">Jenis<br>Kelamin<br>(L/P)</th>
+                <th style="width:52px;">BB</th>
+                <th style="width:52px;">TB</th>
+                <th style="width:52px;">LP</th>
+                <th style="width:82px;">Tekanan<br>Darah</th>
+                <th style="width:68px;">Gula<br>Darah</th>
+                <th style="width:74px;">Kolesterol</th>
+                <th style="width:64px;">Asam<br>Urat</th>
+                <th style="width:76px;">Mempunyai<br>BPJS<br>(Ya/Tdk)</th>
+                <th class="col-action" style="width:105px;">Aksi</th>
+              </tr>
+            </thead>
+            <tbody id="tableBody">
+              <tr>
+                <td colspan="14" style="padding:24px; color:#64748b;">
+                  Belum ada data. Silakan isi form di atas untuk menambahkan data lansia.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Area Tanda Tangan Khusus Cetak -->
+        <div class="print-signatures">
+          <div class="sig-box">
+            <div>Mengetahui,</div>
+            <div>Kader Posyandu Lansia</div>
+            <div class="sig-space"></div>
+            <div>( ________________________ )</div>
+          </div>
+          <div class="sig-box">
+            <div>Sampanahan, <span id="printSigDate">.................</span></div>
+            <div>Petugas Puskesmas Sampanahan</div>
+            <div class="sig-space"></div>
+            <div>( ________________________ )</div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+
+  </div>
 
   <div id="toast" class="toast"></div>
 
